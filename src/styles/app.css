@@ -21,6 +21,9 @@
 
   --radius: 8px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out-natural: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 *,
@@ -93,12 +96,19 @@ textarea {
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+  transition:
+    border-color 160ms var(--ease-out-natural),
+    background-color 160ms var(--ease-out-natural),
+    transform 90ms var(--ease-snappy);
 }
 
 .text-action:hover {
   border-color: var(--border-strong);
   background: var(--bg);
+}
+
+.text-action:active {
+  transform: scale(0.96, 1.02);
 }
 
 .export-group {
@@ -160,11 +170,19 @@ textarea {
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: opacity 160ms var(--ease), background-color 160ms var(--ease);
+  transition:
+    opacity 160ms var(--ease-out-natural),
+    background-color 160ms var(--ease-out-natural),
+    transform 110ms var(--ease-snappy);
 }
 
 .primary-btn:hover:not(:disabled) {
-  opacity: 0.88;
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.primary-btn:active:not(:disabled) {
+  transform: scale(0.96, 1.03);
 }
 
 .primary-btn:disabled {
@@ -197,6 +215,12 @@ textarea {
   align-items: center;
   justify-content: center;
   min-height: 210px;
+  transition: border-color 240ms var(--ease-out-natural), box-shadow 240ms var(--ease-out-natural);
+}
+
+.shell[data-playing="true"] .stage-frame {
+  border-color: var(--border-strong);
+  box-shadow: 0 14px 36px rgba(18, 18, 18, 0.08);
 }
 
 .preview-canvas {
@@ -239,12 +263,19 @@ textarea {
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
+  transition:
+    background-color 140ms var(--ease-out-natural),
+    border-color 140ms var(--ease-out-natural),
+    transform 80ms var(--ease-snappy);
 }
 
 .icon-btn:hover:not(:disabled) {
   background: var(--bg);
   border-color: var(--border);
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .icon-btn:disabled {
@@ -267,7 +298,20 @@ textarea {
   flex-shrink: 0;
 }
 
+@keyframes statusEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .status-bar {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -277,6 +321,18 @@ textarea {
   border-radius: var(--radius);
   background: var(--surface);
   font-size: var(--text-sm);
+  animation: statusEnter 220ms var(--ease-out-natural);
+}
+
+.status-bar[data-encoding="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: var(--export-progress, 0%);
+  background: var(--accent);
+  transition: width 120ms var(--ease-snappy);
 }
 
 .status-bar[data-kind="error"] {
@@ -304,6 +360,16 @@ textarea {
   border-radius: 10px;
   background: var(--surface);
   overflow: hidden;
+  transition: opacity 260ms var(--ease-out-natural);
+}
+
+.shell[data-playing="true"] .workbench-grid {
+  opacity: 0.78;
+}
+
+.shell[data-playing="true"] .workbench-grid:hover,
+.shell[data-playing="true"] .workbench-grid:focus-within {
+  opacity: 1;
 }
 
 .pane {
@@ -366,7 +432,10 @@ textarea {
   background: var(--bg);
   font-size: var(--text-body);
   line-height: 1.6;
-  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+  transition:
+    border-color 160ms var(--ease-out-natural),
+    background-color 160ms var(--ease-out-natural),
+    transform 160ms var(--ease-out-natural);
 }
 
 .script-input:focus {
@@ -378,6 +447,7 @@ textarea {
 .script-input[data-drag="true"] {
   border-color: var(--accent);
   background: var(--surface);
+  transform: scale(0.995);
 }
 
 .controls-list {
@@ -491,11 +561,26 @@ textarea {
   content: "−";
 }
 
+@keyframes bodyReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .cadence-body {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   padding-bottom: 0.25rem;
+}
+
+.cadence-tuning[open] .cadence-body {
+  animation: bodyReveal 180ms var(--ease-out-natural);
 }
 
 .cadence-tuning-header {
@@ -584,7 +669,7 @@ textarea {
   border-radius: 999px;
   background: var(--border-strong);
   position: relative;
-  transition: background-color 160ms var(--ease);
+  transition: background-color 180ms var(--ease-out-natural);
 }
 
 .switch-track::after {
@@ -596,7 +681,17 @@ textarea {
   height: 16px;
   border-radius: 50%;
   background: var(--surface);
-  transition: transform 160ms var(--ease);
+  transition:
+    transform 220ms var(--ease-overshoot),
+    width 120ms var(--ease-snappy);
+}
+
+.switch:active .switch-track::after {
+  width: 20px;
+}
+
+.switch:active input:checked + .switch-track::after {
+  transform: translateX(12px);
 }
 
 .switch input:checked + .switch-track {
@@ -689,6 +784,9 @@ textarea {
   *,
   *::before,
   *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

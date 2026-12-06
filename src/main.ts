@@ -1,6 +1,8 @@
 import "./styles/app.css";
+import { clamp01, computeCuePose, SETTLED_POSE } from "./domain/motion.ts";
 import {
   createInitialState,
+  DEFAULT_SAMPLE_TEXT,
   MAX_WPM,
   MIN_WPM,
   reduceAppState,
@@ -24,6 +26,7 @@ import {
   type CadenceMode,
   type ExportFormat,
   type FontId,
+  type MotionMode,
   type SizePresetId,
   type ThemePresetId,
 } from "./domain/types.ts";
@@ -72,10 +75,15 @@ function triggerDownload(url: string, filename: string): void {
 
 function mountApp(root: HTMLElement): void {
   const mp4Supported = isWebCodecsAvailable();
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let selectedFormat: ExportFormat = mp4Supported ? "mp4" : "gif";
-  let state: AppState = createInitialState();
+  let state: AppState = createInitialState(DEFAULT_SAMPLE_TEXT, prefersReducedMotion);
   let activeBlobUrl: string | null = null;
-  let playbackTimeout: number | null = null;
+  let rafId: number | null = null;
+  let cueStartedAt = 0;
 
   root.innerHTML = `
     <div class="shell">
@@ -200,6 +208,20 @@ function mountApp(root: HTMLElement): void {
               </details>
 
               <div class="control-row">
+                <span class="control-label">Motion</span>
+                <div class="segmented" id="motion-group" role="radiogroup" aria-label="Motion style">
+                  <label class="segmented-option">
+                    <input type="radio" name="motion-mode" value="kinetic" />
+                    <span>Kinetic</span>
+                  </label>
+                  <label class="segmented-option">
+                    <input type="radio" name="motion-mode" value="instant" />
+                    <span>Instant</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="control-row">
                 <label class="control-label" for="size-select">Frame size</label>
                 <div class="control-value">
                   <select id="size-select" class="select-input"></select>
@@ -294,7 +316,9 @@ function mountApp(root: HTMLElement): void {
   const cadenceSlidersHost = root.querySelector<HTMLDivElement>("#cadence-sliders")!;
   const copyCadenceBtn = root.querySelector<HTMLButtonElement>("#copy-cadence-btn")!;
   const resetCadenceBtn = root.querySelector<HTMLButtonElement>("#reset-cadence-btn")!;
+  const motionInputs = root.querySelectorAll<HTMLInputElement>('input[name="motion-mode"]');
   const sizeSelect = root.querySelector<HTMLSelectElement>("#size-select")!;
+  const shellEl = root.querySelector<HTMLDivElement>(".shell")!;
   const themeGroup = root.querySelector<HTMLDivElement>("#theme-group")!;
   const customColorsRow = root.querySelector<HTMLDivElement>("#custom-colors")!;
   const colorBg = root.querySelector<HTMLInputElement>("#color-bg")!;
@@ -402,29 +426,14 @@ function mountApp(root: HTMLElement): void {
     fontSelect.value = state.settings.fontId;
   }
 
-  function clearPlaybackTimer(): void {
-    if (playbackTimeout !== null) {
-      window.clearTimeout(playbackTimeout);
-      playbackTimeout = null;
+  function stopPlaybackLoop(): void {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
     }
   }
 
-  function scheduleNextTick(): void {
-    clearPlaybackTimer();
-    if (state.playback.kind !== "playing" || state.cues.length === 0) {
-      return;
-    }
-    const currentCue = state.cues[state.currentCueIndex];
-    const delayMs = currentCue
-      ? computeCueDurationMs(currentCue, state.settings.wpm)
-      : 250;
-
-    playbackTimeout = window.setTimeout(() => {
-      dispatch({ type: "TICK" });
-    }, delayMs);
-  }
-
-  function render(): void {
+  function renderCanvasAt(cueProgress: number | null): void {
     const size = resolveCanvasSize(state.settings.sizePreset);
     if (canvas.width !== size.width || canvas.height !== size.height) {
       canvas.width = size.width;
@@ -433,12 +442,75 @@ function mountApp(root: HTMLElement): void {
 
     const totalCues = state.cues.length;
     const currentCue = totalCues > 0 ? (state.cues[state.currentCueIndex] ?? null) : null;
-    const progressRatio = totalCues > 0 ? (state.currentCueIndex + 1) / totalCues : 0;
+    const prevCue =
+      totalCues > 1
+        ? (state.cues[(state.currentCueIndex - 1 + totalCues) % totalCues] ?? null)
+        : null;
+    const prevInQuote =
+      state.currentCueIndex > 0 && prevCue
+        ? prevCue.kind === "word"
+          ? prevCue.word.inQuote
+          : prevCue.inQuote
+        : false;
 
-    renderCueFrame(ctx, currentCue, size, state.settings, progressRatio);
+    const kineticActive = state.settings.motionMode === "kinetic" && cueProgress !== null;
+    const cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
+    const pose = kineticActive
+      ? computeCuePose(currentCue, cueProgress, cueDurationMs, true, prevInQuote)
+      : SETTLED_POSE;
 
+    const progressFraction = cueProgress !== null ? cueProgress : 1;
+    const progressRatio =
+      totalCues > 0 ? (state.currentCueIndex + progressFraction) / totalCues : 0;
+
+    renderCueFrame(ctx, currentCue, size, state.settings, progressRatio, pose);
+  }
+
+  function stepPlaybackFrame(now: number): void {
+    if (state.playback.kind !== "playing" || state.cues.length === 0) {
+      stopPlaybackLoop();
+      return;
+    }
+
+    let currentCue = state.cues[state.currentCueIndex];
+    let cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
+    const elapsed = now - cueStartedAt;
+
+    if (elapsed >= cueDurationMs) {
+      state = reduceAppState(state, { type: "TICK" });
+      cueStartedAt = now - Math.min(elapsed - cueDurationMs, 40);
+      currentCue = state.cues[state.currentCueIndex];
+      cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
+      renderUi();
+    }
+
+    const cueProgress = clamp01((now - cueStartedAt) / Math.max(1, cueDurationMs));
+    renderCanvasAt(cueProgress);
+    rafId = window.requestAnimationFrame(stepPlaybackFrame);
+  }
+
+  function syncPlaybackLoop(prevPlaybackKind: AppState["playback"]["kind"]): void {
+    if (state.playback.kind !== "playing" || state.cues.length === 0) {
+      stopPlaybackLoop();
+      return;
+    }
+
+    if (prevPlaybackKind !== "playing" || rafId === null) {
+      cueStartedAt = performance.now();
+      rafId = window.requestAnimationFrame(stepPlaybackFrame);
+    }
+  }
+
+  function renderUi(): void {
+    const totalCues = state.cues.length;
     const hasCues = totalCues > 0;
     const isEncoding = state.exportState.kind === "encoding";
+
+    if (state.playback.kind === "playing") {
+      shellEl.dataset.playing = "true";
+    } else {
+      delete shellEl.dataset.playing;
+    }
 
     playBtn.textContent = state.playback.kind === "playing" ? "Pause" : "Play";
     playBtn.disabled = !hasCues || isEncoding;
@@ -471,6 +543,10 @@ function mountApp(root: HTMLElement): void {
 
     for (const radio of cadenceInputs) {
       radio.checked = radio.value === state.settings.cadenceMode;
+    }
+
+    for (const radio of motionInputs) {
+      radio.checked = radio.value === state.settings.motionMode;
     }
 
     cadenceTuning.hidden = state.settings.cadenceMode !== "natural";
@@ -514,15 +590,25 @@ function mountApp(root: HTMLElement): void {
     if (state.exportState.kind === "idle") {
       statusBar.hidden = true;
       statusBar.removeAttribute("data-kind");
+      delete statusBar.dataset.encoding;
+      statusBar.style.removeProperty("--export-progress");
       statusDownload.hidden = true;
     } else if (state.exportState.kind === "encoding") {
       statusBar.hidden = false;
       statusBar.removeAttribute("data-kind");
+      statusBar.dataset.encoding = "true";
+      const pct =
+        state.exportState.totalCues > 0
+          ? Math.round((state.exportState.completedCues / state.exportState.totalCues) * 100)
+          : 0;
+      statusBar.style.setProperty("--export-progress", `${pct}%`);
       statusMessage.textContent = `Rendering ${state.exportState.format.toUpperCase()} (${state.exportState.completedCues} / ${state.exportState.totalCues} cues)...`;
       statusDownload.hidden = true;
     } else if (state.exportState.kind === "done") {
       statusBar.hidden = false;
       statusBar.removeAttribute("data-kind");
+      delete statusBar.dataset.encoding;
+      statusBar.style.removeProperty("--export-progress");
       statusMessage.textContent = `Ready: ${state.exportState.filename} (${formatBytes(state.exportState.bytes)})`;
       statusDownload.hidden = false;
       statusDownload.href = state.exportState.blobUrl;
@@ -531,14 +617,27 @@ function mountApp(root: HTMLElement): void {
     } else {
       statusBar.hidden = false;
       statusBar.dataset.kind = "error";
+      delete statusBar.dataset.encoding;
+      statusBar.style.removeProperty("--export-progress");
       statusMessage.textContent = state.exportState.message;
       statusDownload.hidden = true;
     }
   }
 
+  function render(): void {
+    renderUi();
+    if (state.playback.kind !== "playing") {
+      renderCanvasAt(null);
+    }
+  }
+
   function dispatch(event: AppEvent): void {
+    const prevPlaybackKind = state.playback.kind;
     state = reduceAppState(state, event);
-    scheduleNextTick();
+    if (event.type === "STEP" || event.type === "SEEK" || event.type === "SET_SCRIPT") {
+      cueStartedAt = performance.now();
+    }
+    syncPlaybackLoop(prevPlaybackKind);
     render();
   }
 
@@ -614,6 +713,17 @@ function mountApp(root: HTMLElement): void {
         dispatch({
           type: "UPDATE_SETTINGS",
           patch: { cadenceMode: radio.value as CadenceMode },
+        });
+      }
+    });
+  }
+
+  for (const radio of motionInputs) {
+    radio.addEventListener("change", () => {
+      if (radio.checked && (radio.value === "kinetic" || radio.value === "instant")) {
+        dispatch({
+          type: "UPDATE_SETTINGS",
+          patch: { motionMode: radio.value as MotionMode },
         });
       }
     });
