@@ -10,20 +10,20 @@ describe("reduceAppState", () => {
     expect(state.playback.kind).toBe("playing");
 
     state = reduceAppState(state, { type: "SET_SCRIPT", script: "   " });
-    expect(state.totalFrames).toBe(0);
+    expect(state.cues).toHaveLength(0);
     expect(state.playback.kind).toBe("idle");
   });
 
-  it("wraps TICK across frames and pauses on SEEK", () => {
+  it("wraps TICK across cues and pauses on SEEK", () => {
     let state = createInitialState("One two");
     state = reduceAppState(state, { type: "PLAY" });
     state = reduceAppState(state, { type: "TICK" });
-    expect(state.currentFrame).toBe(1);
+    expect(state.currentCueIndex).toBe(1);
     state = reduceAppState(state, { type: "TICK" });
-    expect(state.currentFrame).toBe(0);
+    expect(state.currentCueIndex).toBe(0);
 
-    state = reduceAppState(state, { type: "SEEK", frame: 1 });
-    expect(state.currentFrame).toBe(1);
+    state = reduceAppState(state, { type: "SEEK", cueIndex: 1 });
+    expect(state.currentCueIndex).toBe(1);
     expect(state.playback.kind).toBe("paused");
   });
 
@@ -32,7 +32,7 @@ describe("reduceAppState", () => {
     state = reduceAppState(state, {
       type: "EXPORT_START",
       format: "gif",
-      totalFrames: 2,
+      totalCues: 2,
     });
     expect(state.playback.kind).toBe("paused");
     expect(state.exportState.kind).toBe("encoding");
@@ -43,22 +43,22 @@ describe("reduceAppState", () => {
     const ignoredStart = reduceAppState(state, {
       type: "EXPORT_START",
       format: "mp4",
-      totalFrames: 2,
+      totalCues: 2,
     });
     expect(ignoredStart.exportState).toEqual(state.exportState);
   });
 
-  it("clamps FPS updates at the boundary", () => {
+  it("clamps WPM updates at the boundary", () => {
     const low = reduceAppState(createInitialState("One"), {
       type: "UPDATE_SETTINGS",
-      patch: { fps: -5 },
+      patch: { wpm: 10 },
     });
-    expect(low.settings.fps).toBe(1);
+    expect(low.settings.wpm).toBe(60);
 
     const high = reduceAppState(createInitialState("One"), {
       type: "UPDATE_SETTINGS",
-      patch: { fps: 99 },
+      patch: { wpm: 2000 },
     });
-    expect(high.settings.fps).toBe(30);
+    expect(high.settings.wpm).toBe(900);
   });
 });

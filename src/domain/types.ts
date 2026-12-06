@@ -2,6 +2,8 @@ export type SizePresetId = "classic" | "square" | "wide" | "vertical";
 export type ThemePresetId = "gallery" | "ink" | "paper" | "custom";
 export type FontId = "sample" | "sans" | "serif" | "mono" | "custom";
 export type ExportFormat = "gif" | "mp4";
+export type CadenceMode = "natural" | "uniform";
+export type PauseReason = "clause" | "sentence" | "paragraph";
 
 export interface CanvasSize {
   readonly width: number;
@@ -32,20 +34,32 @@ export interface FontOption {
   readonly family: string;
 }
 
+export interface WordMeta {
+  readonly text: string;
+  readonly leadingPunct: string;
+  readonly core: string;
+  readonly trailingPunct: string;
+  readonly orpIndex: number;
+  readonly inQuote: boolean;
+  readonly inParenthetical: boolean;
+}
+
 export type TokenCue =
   | {
       readonly kind: "word";
-      readonly text: string;
-      readonly orpIndex: number;
-      readonly frames: number;
+      readonly word: WordMeta;
+      readonly weight: number;
     }
   | {
       readonly kind: "pause";
-      readonly frames: number;
+      readonly reason: PauseReason;
+      readonly weight: number;
+      readonly inQuote: boolean;
     };
 
 export interface RenderSettings {
-  readonly fps: number;
+  readonly wpm: number;
+  readonly cadenceMode: CadenceMode;
   readonly sizePreset: SizePresetId;
   readonly themePreset: ThemePresetId;
   readonly customColors: CanvasTheme;
@@ -53,7 +67,8 @@ export interface RenderSettings {
   readonly customFontFamily: string | null;
   readonly customFontLabel: string | null;
   readonly orpEnabled: boolean;
-  readonly punctuationPauses: boolean;
+  readonly editorialStyling: boolean;
+  readonly progressBar: boolean;
 }
 
 export type PlaybackState =
@@ -66,8 +81,8 @@ export type ExportState =
   | {
       readonly kind: "encoding";
       readonly format: ExportFormat;
-      readonly completedFrames: number;
-      readonly totalFrames: number;
+      readonly completedCues: number;
+      readonly totalCues: number;
     }
   | {
       readonly kind: "done";

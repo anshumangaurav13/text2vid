@@ -1,4 +1,4 @@
-import { countTotalFrames, tokenizeScript } from "./tokenizer.ts";
+import { tokenizeScript } from "./tokenizer.ts";
 import type {
   ExportFormat,
   ExportState,
@@ -7,17 +7,44 @@ import type {
   TokenCue,
 } from "./types.ts";
 
-export const MIN_FPS = 1;
-export const MAX_FPS = 30;
+export const MIN_WPM = 60;
+export const MAX_WPM = 900;
 
-export const DEFAULT_SAMPLE_TEXT =
-  "This is a sample text to demonstrate the use of this script.\nHave fun using it.";
+export interface SamplePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly text: string;
+}
+
+export const SAMPLE_PRESETS: readonly SamplePreset[] = [
+  {
+    id: "editorial",
+    label: "Prose & punctuation",
+    text:
+      '“Wait—you actually built that in TypeScript?” she asked, half-smiling.\n\n' +
+      'Every pause matters: commas breathe, em-dashes pivot—and ellipses linger...\n' +
+      '(Even parenthetical asides stay effortless to follow.)',
+  },
+  {
+    id: "classic",
+    label: "Original sample",
+    text: "This is a sample text to demonstrate the use of this script.\nHave fun using it.",
+  },
+  {
+    id: "technical",
+    label: "Technical brief",
+    text:
+      "State-of-the-art client-side rendering: 0 servers, 0 temp files—pure WebCodecs + Canvas.\n" +
+      "Try long compounds like antidisestablishmentarianism or input/output.",
+  },
+];
+
+export const DEFAULT_SAMPLE_TEXT = SAMPLE_PRESETS[0]!.text;
 
 export interface AppState {
   readonly script: string;
   readonly cues: readonly TokenCue[];
-  readonly totalFrames: number;
-  readonly currentFrame: number;
+  readonly currentCueIndex: number;
   readonly playback: PlaybackState;
   readonly settings: RenderSettings;
   readonly exportState: ExportState;
@@ -30,10 +57,10 @@ export type AppEvent =
   | { readonly type: "PAUSE" }
   | { readonly type: "TOGGLE_PLAY" }
   | { readonly type: "TICK" }
-  | { readonly type: "SEEK"; readonly frame: number }
+  | { readonly type: "SEEK"; readonly cueIndex: number }
   | { readonly type: "STEP"; readonly delta: number }
-  | { readonly type: "EXPORT_START"; readonly format: ExportFormat; readonly totalFrames: number }
-  | { readonly type: "EXPORT_PROGRESS"; readonly completedFrames: number }
+  | { readonly type: "EXPORT_START"; readonly format: ExportFormat; readonly totalCues: number }
+  | { readonly type: "EXPORT_PROGRESS"; readonly completedCues: number }
   | {
       readonly type: "EXPORT_DONE";
       readonly format: ExportFormat;
@@ -44,16 +71,17 @@ export type AppEvent =
   | { readonly type: "EXPORT_ERROR"; readonly format: ExportFormat; readonly message: string }
   | { readonly type: "EXPORT_RESET" };
 
-export function clampFps(value: number): number {
+export function clampWpm(value: number): number {
   if (!Number.isFinite(value)) {
-    return 4;
+    return 240;
   }
-  return Math.min(MAX_FPS, Math.max(MIN_FPS, Math.round(value)));
+  return Math.min(MAX_WPM, Math.max(MIN_WPM, Math.round(value / 10) * 10));
 }
 
 export function createInitialState(initialScript = DEFAULT_SAMPLE_TEXT): AppState {
   const settings: RenderSettings = {
-    fps: 4,
+    wpm: 240,
+    cadenceMode: "natural",
     sizePreset: "classic",
     themePreset: "gallery",
     customColors: { background: "#FFFFFF", foreground: "#111111", accent: "#DC2626" },
@@ -61,39 +89,37 @@ export function createInitialState(initialScript = DEFAULT_SAMPLE_TEXT): AppStat
     customFontFamily: null,
     customFontLabel: null,
     orpEnabled: true,
-    punctuationPauses: true,
+    editorialStyling: true,
+    progressBar: true,
   };
-  const cues = tokenizeScript(initialScript, settings.punctuationPauses);
+  const cues = tokenizeScript(initialScript, settings.cadenceMode);
   return {
     script: initialScript,
     cues,
-    totalFrames: countTotalFrames(cues),
-    currentFrame: 0,
+    currentCueIndex: 0,
     playback: { kind: "idle" },
     settings,
     exportState: { kind: "idle" },
   };
 }
 
-function clampFrame(frame: number, totalFrames: number): number {
-  if (totalFrames <= 0) {
+function clampCueIndex(index: number, totalCues: number): number {
+  if (totalCues <= 0) {
     return 0;
   }
-  return Math.min(totalFrames - 1, Math.max(0, Math.round(frame)));
+  return Math.min(totalCues - 1, Math.max(0, Math.round(index)));
 }
 
 export function reduceAppState(state: AppState, event: AppEvent): AppState {
   switch (event.type) {
     case "SET_SCRIPT": {
-      const cues = tokenizeScript(event.script, state.settings.punctuationPauses);
-      const totalFrames = countTotalFrames(cues);
+      const cues = tokenizeScript(event.script, state.settings.cadenceMode);
       return {
         ...state,
         script: event.script,
         cues,
-        totalFrames,
-        currentFrame: clampFrame(state.currentFrame, totalFrames),
-        playback: totalFrames === 0 ? { kind: "idle" } : state.playback,
+        currentCueIndex: clampCueIndex(state.currentCueIndex, cues.length),
+        playback: cues.length === 0 ? { kind: "idle" } : state.playback,
       };
     }
 
@@ -101,26 +127,23 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
       const nextSettings: RenderSettings = {
         ...state.settings,
         ...event.patch,
-        fps: event.patch.fps !== undefined ? clampFps(event.patch.fps) : state.settings.fps,
+        wpm: event.patch.wpm !== undefined ? clampWpm(event.patch.wpm) : state.settings.wpm,
       };
-      const needsRetokenize =
-        nextSettings.punctuationPauses !== state.settings.punctuationPauses;
+      const needsRetokenize = nextSettings.cadenceMode !== state.settings.cadenceMode;
       const cues = needsRetokenize
-        ? tokenizeScript(state.script, nextSettings.punctuationPauses)
+        ? tokenizeScript(state.script, nextSettings.cadenceMode)
         : state.cues;
-      const totalFrames = needsRetokenize ? countTotalFrames(cues) : state.totalFrames;
       return {
         ...state,
         settings: nextSettings,
         cues,
-        totalFrames,
-        currentFrame: clampFrame(state.currentFrame, totalFrames),
-        playback: totalFrames === 0 ? { kind: "idle" } : state.playback,
+        currentCueIndex: clampCueIndex(state.currentCueIndex, cues.length),
+        playback: cues.length === 0 ? { kind: "idle" } : state.playback,
       };
     }
 
     case "PLAY": {
-      if (state.totalFrames === 0 || state.exportState.kind === "encoding") {
+      if (state.cues.length === 0 || state.exportState.kind === "encoding") {
         return state;
       }
       return { ...state, playback: { kind: "playing" } };
@@ -137,40 +160,40 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
       if (state.playback.kind === "playing") {
         return { ...state, playback: { kind: "paused" } };
       }
-      if (state.totalFrames === 0 || state.exportState.kind === "encoding") {
+      if (state.cues.length === 0 || state.exportState.kind === "encoding") {
         return state;
       }
       return { ...state, playback: { kind: "playing" } };
     }
 
     case "TICK": {
-      if (state.playback.kind !== "playing" || state.totalFrames <= 0) {
+      if (state.playback.kind !== "playing" || state.cues.length <= 0) {
         return state;
       }
       return {
         ...state,
-        currentFrame: (state.currentFrame + 1) % state.totalFrames,
+        currentCueIndex: (state.currentCueIndex + 1) % state.cues.length,
       };
     }
 
     case "SEEK": {
       return {
         ...state,
-        currentFrame: clampFrame(event.frame, state.totalFrames),
+        currentCueIndex: clampCueIndex(event.cueIndex, state.cues.length),
         playback: state.playback.kind === "playing" ? { kind: "paused" } : state.playback,
       };
     }
 
     case "STEP": {
-      if (state.totalFrames <= 0) {
+      if (state.cues.length <= 0) {
         return state;
       }
       const wrapped =
-        (((state.currentFrame + event.delta) % state.totalFrames) + state.totalFrames) %
-        state.totalFrames;
+        (((state.currentCueIndex + event.delta) % state.cues.length) + state.cues.length) %
+        state.cues.length;
       return {
         ...state,
-        currentFrame: wrapped,
+        currentCueIndex: wrapped,
         playback: state.playback.kind === "playing" ? { kind: "paused" } : state.playback,
       };
     }
@@ -185,8 +208,8 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         exportState: {
           kind: "encoding",
           format: event.format,
-          completedFrames: 0,
-          totalFrames: event.totalFrames,
+          completedCues: 0,
+          totalCues: event.totalCues,
         },
       };
     }
@@ -199,9 +222,9 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         ...state,
         exportState: {
           ...state.exportState,
-          completedFrames: Math.min(
-            state.exportState.totalFrames,
-            Math.max(0, event.completedFrames),
+          completedCues: Math.min(
+            state.exportState.totalCues,
+            Math.max(0, event.completedCues),
           ),
         },
       };

@@ -1,64 +1,118 @@
 import { describe, expect, it } from "vitest";
 import {
-  computeOrpIndex,
-  countTotalFrames,
+  computeCueDurationMs,
+  computeTotalDurationMs,
   countWords,
-  formatDuration,
-  resolveCueAtFrame,
+  formatDurationMs,
+  splitWordParts,
   tokenizeScript,
 } from "./tokenizer.ts";
 
-describe("computeOrpIndex", () => {
-  it("computes focal index by word length ignoring leading punctuation", () => {
-    expect(computeOrpIndex("a")).toBe(0);
-    expect(computeOrpIndex("to")).toBe(1);
-    expect(computeOrpIndex("hello")).toBe(1);
-    expect(computeOrpIndex("script.")).toBe(2);
-    expect(computeOrpIndex("demonstrate")).toBe(3);
-    expect(computeOrpIndex('"hello"')).toBe(2);
+describe("splitWordParts", () => {
+  it("strips leading/trailing punctuation and computes ORP on the word core", () => {
+    expect(splitWordParts("“Wait—")).toEqual({
+      leadingPunct: "“",
+      core: "Wait",
+      trailingPunct: "—",
+      orpIndex: 2,
+    });
+    expect(splitWordParts("‘hello’")).toEqual({
+      leadingPunct: "‘",
+      core: "hello",
+      trailingPunct: "’",
+      orpIndex: 2,
+    });
+    expect(splitWordParts("(aside.)")).toEqual({
+      leadingPunct: "(",
+      core: "aside",
+      trailingPunct: ".)",
+      orpIndex: 2,
+    });
   });
 });
 
 describe("tokenizeScript", () => {
-  it("inserts pause cues on punctuation and newlines when enabled", () => {
-    const cues = tokenizeScript("Hello, world.\nNext", true);
-    expect(cues).toEqual([
-      { kind: "word", text: "Hello,", orpIndex: 1, frames: 1 },
-      { kind: "pause", frames: 1 },
-      { kind: "word", text: "world.", orpIndex: 1, frames: 1 },
-      { kind: "pause", frames: 1 },
-      { kind: "word", text: "Next", orpIndex: 1, frames: 1 },
+  it("splits inline em-dashes and double-hyphens into weighted clause tokens", () => {
+    const cues = tokenizeScript("wait—really? test--now", "natural");
+    const words = cues.filter((c) => c.kind === "word").map((c) => c.word.text);
+    expect(words).toEqual(["wait—", "really?", "test--", "now"]);
+    expect(cues[1]).toMatchObject({ kind: "pause", reason: "clause" });
+    expect(cues[3]).toMatchObject({ kind: "pause", reason: "sentence" });
+  });
+
+  it("merges standalone spaced dashes and ellipses onto the preceding word", () => {
+    const cues = tokenizeScript("pivot — and linger ...", "natural");
+    const words = cues.filter((c) => c.kind === "word").map((c) => c.word.text);
+    expect(words).toEqual(["pivot—", "and", "linger..."]);
+  });
+
+  it("splits long hyphenated compounds and alphabetic slashes while preserving short compounds and URLs", () => {
+    const cues = tokenizeScript(
+      "well-lit state-of-the-art input/output https://example.com/path 12/07/2026",
+      "natural",
+    );
+    const words = cues.filter((c) => c.kind === "word").map((c) => c.word.text);
+    expect(words).toEqual([
+      "well-lit",
+      "state-",
+      "of-",
+      "the-",
+      "art",
+      "input/",
+      "output",
+      "https://example.com/path",
+      "12/07/2026",
     ]);
-    expect(countWords(cues)).toBe(3);
-    expect(countTotalFrames(cues)).toBe(5);
   });
 
-  it("omits pause cues when punctuationPauses is false", () => {
-    const cues = tokenizeScript("Hello, world.\nNext", false);
-    expect(cues).toHaveLength(3);
-    expect(cues.every((cue) => cue.kind === "word")).toBe(true);
+  it("tracks quotation blocks accurately without tripping on apostrophes", () => {
+    const cues = tokenizeScript('“Wait, don’t stop,” she said.', "natural");
+    const words = cues.filter((c) => c.kind === "word");
+    expect(words.map((w) => [w.word.text, w.word.inQuote])).toEqual([
+      ["“Wait,", true],
+      ["don’t", true],
+      ["stop,”", true],
+      ["she", false],
+      ["said.", false],
+    ]);
+    // Pause inside quote retains inQuote=true; pause right after closing quote has inQuote=false.
+    expect(cues[1]).toMatchObject({ kind: "pause", inQuote: true });
+    expect(cues[4]).toMatchObject({ kind: "pause", inQuote: false });
+
+    const singleQuoted = tokenizeScript('She said “yes” and "no".', "natural");
+    const sqWords = singleQuoted.filter((c) => c.kind === "word");
+    expect(sqWords.map((w) => [w.word.text, w.word.inQuote])).toEqual([
+      ["She", false],
+      ["said", false],
+      ["“yes”", true],
+      ["and", false],
+      ['"no".', true],
+    ]);
   });
 
-  it("handles blank and whitespace-only input cleanly", () => {
-    expect(tokenizeScript("   \n\t  ", true)).toEqual([]);
-    expect(countTotalFrames([])).toBe(0);
+  it("tracks parenthetical asides across multiple words", () => {
+    const cues = tokenizeScript("Before (inside aside) after.", "natural");
+    const words = cues.filter((c) => c.kind === "word");
+    expect(words.map((w) => [w.word.text, w.word.inParenthetical])).toEqual([
+      ["Before", false],
+      ["(inside", true],
+      ["aside)", true],
+      ["after.", false],
+    ]);
   });
-});
 
-describe("resolveCueAtFrame", () => {
-  it("resolves valid frame indices and returns null out of bounds", () => {
-    const cues = tokenizeScript("One. Two", true);
-    expect(resolveCueAtFrame(cues, 0)?.cue).toMatchObject({ kind: "word", text: "One." });
-    expect(resolveCueAtFrame(cues, 1)?.cue).toEqual({ kind: "pause", frames: 1 });
-    expect(resolveCueAtFrame(cues, 2)?.cue).toMatchObject({ kind: "word", text: "Two" });
-    expect(resolveCueAtFrame(cues, 3)).toBeNull();
-    expect(resolveCueAtFrame(cues, -1)).toBeNull();
-  });
-});
+  it("gives natural cadence longer pauses for sentences and paragraph breaks than uniform mode", () => {
+    const text = "First sentence.\n\nSecond paragraph.";
+    const natural = tokenizeScript(text, "natural");
+    const uniform = tokenizeScript(text, "uniform");
 
-describe("formatDuration", () => {
-  it("formats seconds cleanly", () => {
-    expect(formatDuration(20, 4)).toBe("5.0s");
-    expect(formatDuration(0, 4)).toBe("0.0s");
+    const paraPause = natural.find((c) => c.kind === "pause" && c.reason === "paragraph");
+    expect(paraPause).toBeDefined();
+    expect(computeCueDurationMs(paraPause!, 240)).toBeGreaterThan(250);
+    expect(computeTotalDurationMs(natural, 240)).toBeGreaterThan(
+      computeTotalDurationMs(uniform, 240),
+    );
+    expect(countWords(natural)).toBe(4);
+    expect(formatDurationMs(1250)).toBe("1.3s");
   });
 });
