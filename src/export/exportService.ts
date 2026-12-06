@@ -20,7 +20,7 @@ export async function runExport(
   cues: readonly TokenCue[],
   size: CanvasSize,
   settings: RenderSettings,
-  onProgress: (completedFrames: number) => void,
+  onProgress: (completedCues: number) => void,
 ): Promise<ExportResult> {
   if (cues.length === 0) {
     throw new Error("Add some text before exporting.");

@@ -4,96 +4,153 @@ import {
   type CanvasSize,
   type RenderSettings,
   type TokenCue,
+  type WordMeta,
 } from "../domain/types.ts";
 
 interface FittedWordLayout {
-  readonly fontSize: number;
   readonly fontString: string;
   readonly xStart: number;
   readonly focalCenterX: number;
-  readonly before: string;
+  readonly leadingPunct: string;
+  readonly coreBefore: string;
   readonly focal: string;
-  readonly after: string;
+  readonly coreAfter: string;
+  readonly trailingPunct: string;
+}
+
+function buildFontString(
+  italic: boolean,
+  fontSize: number,
+  fontFamily: string,
+): string {
+  return `${italic ? "italic " : ""}${fontSize}px ${fontFamily}`;
 }
 
 function fitWordLayout(
   ctx: CanvasRenderingContext2D,
-  text: string,
-  orpIndex: number,
-  orpEnabled: boolean,
+  word: WordMeta,
+  settings: RenderSettings,
   size: CanvasSize,
   fontFamily: string,
 ): FittedWordLayout {
-  const paddingX = Math.max(24, Math.round(size.width * 0.06));
+  const paddingX = Math.max(28, Math.round(size.width * 0.07));
   const maxWidth = Math.max(40, size.width - paddingX * 2);
-  const initialSize = Math.max(24, Math.min(144, Math.round(Math.min(size.height * 0.42, size.width * 0.14))));
+  const initialSize = Math.max(
+    24,
+    Math.min(144, Math.round(Math.min(size.height * 0.42, size.width * 0.14))),
+  );
   const minSize = 14;
+  const italic = settings.editorialStyling && word.inParenthetical;
 
-  const safeOrp = Math.min(Math.max(0, orpIndex), Math.max(0, text.length - 1));
-  const before = orpEnabled ? text.slice(0, safeOrp) : text;
-  const focal = orpEnabled ? text.slice(safeOrp, safeOrp + 1) : "";
-  const after = orpEnabled ? text.slice(safeOrp + 1) : "";
+  const safeOrp = Math.min(Math.max(0, word.orpIndex), Math.max(0, word.text.length - 1));
+  const coreOrp = Math.min(
+    Math.max(0, safeOrp - word.leadingPunct.length),
+    Math.max(0, word.core.length - 1),
+  );
+
+  const leadingPunct = settings.editorialStyling ? word.leadingPunct : "";
+  const trailingPunct = settings.editorialStyling ? word.trailingPunct : "";
+  const bodyText = settings.editorialStyling ? word.core : word.text;
+  const splitIndex = settings.editorialStyling ? coreOrp : safeOrp;
+
+  const coreBefore = settings.orpEnabled ? bodyText.slice(0, splitIndex) : bodyText;
+  const focal = settings.orpEnabled ? bodyText.slice(splitIndex, splitIndex + 1) : "";
+  const coreAfter = settings.orpEnabled ? bodyText.slice(splitIndex + 1) : "";
 
   let fontSize = initialSize;
-  let fontString = `${fontSize}px ${fontFamily}`;
+  let fontString = buildFontString(italic, fontSize, fontFamily);
 
   while (fontSize > minSize) {
-    fontString = `${fontSize}px ${fontFamily}`;
+    fontString = buildFontString(italic, fontSize, fontFamily);
     ctx.font = fontString;
 
-    if (!orpEnabled) {
-      if (ctx.measureText(text).width <= maxWidth) {
-        break;
-      }
-    } else {
-      const beforeW = ctx.measureText(before).width;
-      const focalW = ctx.measureText(focal).width;
-      const afterW = ctx.measureText(after).width;
-      const totalW = beforeW + focalW + afterW;
-      if (totalW <= maxWidth) {
-        break;
-      }
+    const totalW =
+      ctx.measureText(leadingPunct).width +
+      ctx.measureText(coreBefore).width +
+      ctx.measureText(focal).width +
+      ctx.measureText(coreAfter).width +
+      ctx.measureText(trailingPunct).width;
+
+    if (totalW <= maxWidth) {
+      break;
     }
     fontSize -= 2;
   }
 
-  fontString = `${fontSize}px ${fontFamily}`;
+  fontString = buildFontString(italic, fontSize, fontFamily);
   ctx.font = fontString;
 
-  if (!orpEnabled) {
-    const totalW = ctx.measureText(text).width;
+  const leadW = ctx.measureText(leadingPunct).width;
+  const beforeW = ctx.measureText(coreBefore).width;
+  const focalW = ctx.measureText(focal).width;
+  const afterW = ctx.measureText(coreAfter).width;
+  const trailW = ctx.measureText(trailingPunct).width;
+  const totalW = leadW + beforeW + focalW + afterW + trailW;
+
+  if (!settings.orpEnabled) {
     return {
-      fontSize,
       fontString,
       xStart: (size.width - totalW) / 2,
       focalCenterX: size.width / 2,
-      before,
+      leadingPunct,
+      coreBefore,
       focal,
-      after,
+      coreAfter,
+      trailingPunct,
     };
   }
 
-  const beforeW = ctx.measureText(before).width;
-  const focalW = ctx.measureText(focal).width;
-  const afterW = ctx.measureText(after).width;
-  const totalW = beforeW + focalW + afterW;
-
-  // Anchor focal glyph at horizontal center when margins allow; otherwise shift minimally to stay inside padding.
-  const desiredStart = size.width / 2 - beforeW - focalW / 2;
+  const desiredStart = size.width / 2 - (leadW + beforeW + focalW / 2);
   const minStart = paddingX;
   const maxStart = Math.max(paddingX, size.width - paddingX - totalW);
   const xStart = Math.min(maxStart, Math.max(minStart, desiredStart));
-  const focalCenterX = xStart + beforeW + focalW / 2;
+  const focalCenterX = xStart + leadW + beforeW + focalW / 2;
 
   return {
-    fontSize,
     fontString,
     xStart,
     focalCenterX,
-    before,
+    leadingPunct,
+    coreBefore,
     focal,
-    after,
+    coreAfter,
+    trailingPunct,
   };
+}
+
+function drawQuoteBar(
+  ctx: CanvasRenderingContext2D,
+  size: CanvasSize,
+  accentColor: string,
+): void {
+  const barWidth = Math.max(2, Math.round(size.width / 220));
+  const barX = Math.max(12, Math.round(size.width * 0.032));
+  const barTop = Math.round(size.height * 0.26);
+  const barHeight = Math.round(size.height * 0.48);
+
+  ctx.save();
+  ctx.fillStyle = accentColor;
+  ctx.globalAlpha = 0.55;
+  ctx.fillRect(barX, barTop, barWidth, barHeight);
+  ctx.restore();
+}
+
+function drawProgressBar(
+  ctx: CanvasRenderingContext2D,
+  size: CanvasSize,
+  accentColor: string,
+  progressRatio: number,
+): void {
+  const clamped = Math.min(1, Math.max(0, progressRatio));
+  if (clamped <= 0) {
+    return;
+  }
+  const barHeight = Math.max(2, Math.round(size.height * 0.015));
+  ctx.save();
+  ctx.fillStyle = accentColor;
+  ctx.globalAlpha = 0.72;
+  ctx.fillRect(0, size.height - barHeight, size.width * clamped, barHeight);
+  ctx.restore();
 }
 
 export function renderCueFrame(
@@ -101,6 +158,7 @@ export function renderCueFrame(
   cue: TokenCue | null,
   size: CanvasSize,
   settings: RenderSettings,
+  progressRatio = 0,
 ): void {
   const theme = resolveCanvasTheme(settings);
   const fontFamily = resolveFontFamily(settings);
@@ -109,19 +167,22 @@ export function renderCueFrame(
   ctx.fillStyle = theme.background;
   ctx.fillRect(0, 0, size.width, size.height);
 
+  if (settings.editorialStyling && cue && cue.kind === "word" && cue.word.inQuote) {
+    drawQuoteBar(ctx, size, theme.accent);
+  } else if (settings.editorialStyling && cue && cue.kind === "pause" && cue.inQuote) {
+    drawQuoteBar(ctx, size, theme.accent);
+  }
+
+  if (settings.progressBar) {
+    drawProgressBar(ctx, size, theme.accent, progressRatio);
+  }
+
   if (!cue || cue.kind === "pause") {
     ctx.restore();
     return;
   }
 
-  const layout = fitWordLayout(
-    ctx,
-    cue.text,
-    cue.orpIndex,
-    settings.orpEnabled,
-    size,
-    fontFamily,
-  );
+  const layout = fitWordLayout(ctx, cue.word, settings, size, fontFamily);
 
   if (settings.orpEnabled) {
     const tickLength = Math.max(6, Math.round(size.height * 0.06));
@@ -142,30 +203,43 @@ export function renderCueFrame(
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const centerY = size.height / 2;
-
-  if (!settings.orpEnabled) {
-    ctx.fillStyle = theme.foreground;
-    ctx.fillText(layout.before, layout.xStart, centerY);
-    ctx.restore();
-    return;
-  }
+  const wordAlpha = settings.editorialStyling && cue.word.inParenthetical ? 0.82 : 1;
+  const punctAlpha = 0.52 * wordAlpha;
 
   let cursorX = layout.xStart;
-  if (layout.before.length > 0) {
+
+  if (layout.leadingPunct.length > 0) {
     ctx.fillStyle = theme.foreground;
-    ctx.fillText(layout.before, cursorX, centerY);
-    cursorX += ctx.measureText(layout.before).width;
+    ctx.globalAlpha = punctAlpha;
+    ctx.fillText(layout.leadingPunct, cursorX, centerY);
+    cursorX += ctx.measureText(layout.leadingPunct).width;
+  }
+
+  if (layout.coreBefore.length > 0) {
+    ctx.fillStyle = theme.foreground;
+    ctx.globalAlpha = wordAlpha;
+    ctx.fillText(layout.coreBefore, cursorX, centerY);
+    cursorX += ctx.measureText(layout.coreBefore).width;
   }
 
   if (layout.focal.length > 0) {
     ctx.fillStyle = theme.accent;
+    ctx.globalAlpha = 1;
     ctx.fillText(layout.focal, cursorX, centerY);
     cursorX += ctx.measureText(layout.focal).width;
   }
 
-  if (layout.after.length > 0) {
+  if (layout.coreAfter.length > 0) {
     ctx.fillStyle = theme.foreground;
-    ctx.fillText(layout.after, cursorX, centerY);
+    ctx.globalAlpha = wordAlpha;
+    ctx.fillText(layout.coreAfter, cursorX, centerY);
+    cursorX += ctx.measureText(layout.coreAfter).width;
+  }
+
+  if (layout.trailingPunct.length > 0) {
+    ctx.fillStyle = theme.foreground;
+    ctx.globalAlpha = punctAlpha;
+    ctx.fillText(layout.trailingPunct, cursorX, centerY);
   }
 
   ctx.restore();

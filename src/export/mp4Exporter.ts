@@ -1,6 +1,9 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { computeCueDurationMs } from "../domain/tokenizer.ts";
 import type { CanvasSize, RenderSettings, TokenCue } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
+
+const MP4_STREAM_FPS = 30;
 
 const AVC_CODEC_CANDIDATES = [
   "avc1.4d002a",
@@ -16,7 +19,6 @@ export function isWebCodecsAvailable(): boolean {
 async function selectSupportedCodec(
   width: number,
   height: number,
-  fps: number,
 ): Promise<VideoEncoderConfig | null> {
   if (!isWebCodecsAvailable()) {
     return null;
@@ -29,7 +31,7 @@ async function selectSupportedCodec(
       width,
       height,
       bitrate,
-      framerate: fps,
+      framerate: MP4_STREAM_FPS,
     };
     try {
       const support = await VideoEncoder.isConfigSupported(config);
@@ -54,11 +56,11 @@ export async function exportMp4Blob(
   cues: readonly TokenCue[],
   size: CanvasSize,
   settings: RenderSettings,
-  onProgress: (completedFrames: number) => void,
+  onProgress: (completedCues: number) => void,
 ): Promise<Blob> {
   const evenWidth = size.width % 2 === 0 ? size.width : size.width - 1;
   const evenHeight = size.height % 2 === 0 ? size.height : size.height - 1;
-  const config = await selectSupportedCodec(evenWidth, evenHeight, settings.fps);
+  const config = await selectSupportedCodec(evenWidth, evenHeight);
 
   if (!config) {
     throw new Error(
@@ -81,7 +83,7 @@ export async function exportMp4Blob(
       codec: "avc",
       width: evenWidth,
       height: evenHeight,
-      frameRate: settings.fps,
+      frameRate: MP4_STREAM_FPS,
     },
     fastStart: "in-memory",
   });
@@ -98,32 +100,43 @@ export async function exportMp4Blob(
 
   encoder.configure(config);
 
-  const frameDurationUs = Math.round(1_000_000 / settings.fps);
+  const frameDurationUs = Math.round(1_000_000 / MP4_STREAM_FPS);
   let frameIndex = 0;
 
   try {
-    for (const cue of cues) {
+    for (let i = 0; i < cues.length; i++) {
       if (encoderError) {
         throw encoderError;
       }
 
-      renderCueFrame(ctx, cue, { width: evenWidth, height: evenHeight }, settings);
+      const cue = cues[i]!;
+      const progressRatio = cues.length > 1 ? (i + 1) / cues.length : 1;
+      renderCueFrame(
+        ctx,
+        cue,
+        { width: evenWidth, height: evenHeight },
+        settings,
+        progressRatio,
+      );
 
-      for (let repeat = 0; repeat < cue.frames; repeat++) {
+      const durationMs = computeCueDurationMs(cue, settings.wpm);
+      const repeatFrames = Math.max(1, Math.round((durationMs / 1000) * MP4_STREAM_FPS));
+
+      for (let repeat = 0; repeat < repeatFrames; repeat++) {
         const timestampUs = frameIndex * frameDurationUs;
         const frame = new VideoFrame(canvas, {
           timestamp: timestampUs,
           duration: frameDurationUs,
         });
         try {
-          encoder.encode(frame, { keyFrame: frameIndex % Math.max(1, settings.fps * 2) === 0 });
+          encoder.encode(frame, { keyFrame: frameIndex % (MP4_STREAM_FPS * 2) === 0 });
         } finally {
           frame.close();
         }
         frameIndex += 1;
-        onProgress(frameIndex);
       }
 
+      onProgress(i + 1);
       await nextAnimationTick();
     }
 

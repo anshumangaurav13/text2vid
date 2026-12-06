@@ -1,4 +1,5 @@
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
+import { computeCueDurationMs } from "../domain/tokenizer.ts";
 import type { CanvasSize, RenderSettings, TokenCue } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
 
@@ -12,7 +13,7 @@ export async function exportGifBlob(
   cues: readonly TokenCue[],
   size: CanvasSize,
   settings: RenderSettings,
-  onProgress: (completedFrames: number) => void,
+  onProgress: (completedCues: number) => void,
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
@@ -24,14 +25,16 @@ export async function exportGifBlob(
   }
 
   const encoder = GIFEncoder();
-  let completedFrames = 0;
 
-  for (const cue of cues) {
-    renderCueFrame(ctx, cue, size, settings);
+  for (let i = 0; i < cues.length; i++) {
+    const cue = cues[i]!;
+    const progressRatio = cues.length > 1 ? (i + 1) / cues.length : 1;
+    renderCueFrame(ctx, cue, size, settings, progressRatio);
+
     const { data } = ctx.getImageData(0, 0, size.width, size.height);
     const palette = quantize(data, 64);
     const indexed = applyPalette(data, palette);
-    const delayMs = Math.max(20, Math.round((cue.frames * 1000) / settings.fps));
+    const delayMs = computeCueDurationMs(cue, settings.wpm);
 
     encoder.writeFrame(indexed, size.width, size.height, {
       palette,
@@ -39,8 +42,7 @@ export async function exportGifBlob(
       repeat: 0,
     });
 
-    completedFrames += cue.frames;
-    onProgress(completedFrames);
+    onProgress(i + 1);
     await nextAnimationTick();
   }
 
