@@ -1,4 +1,5 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { computeCuePose, SETTLED_POSE } from "../domain/motion.ts";
 import { computeCueDurationMs } from "../domain/tokenizer.ts";
 import type { CanvasSize, RenderSettings, TokenCue } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
@@ -101,7 +102,9 @@ export async function exportMp4Blob(
   encoder.configure(config);
 
   const frameDurationUs = Math.round(1_000_000 / MP4_STREAM_FPS);
+  const kineticEnabled = settings.motionMode === "kinetic";
   let frameIndex = 0;
+  let prevInQuote = false;
 
   try {
     for (let i = 0; i < cues.length; i++) {
@@ -110,19 +113,23 @@ export async function exportMp4Blob(
       }
 
       const cue = cues[i]!;
-      const progressRatio = cues.length > 1 ? (i + 1) / cues.length : 1;
-      renderCueFrame(
-        ctx,
-        cue,
-        { width: evenWidth, height: evenHeight },
-        settings,
-        progressRatio,
-      );
-
       const durationMs = computeCueDurationMs(cue, settings.wpm);
       const repeatFrames = Math.max(1, Math.round((durationMs / 1000) * MP4_STREAM_FPS));
+      const renderSize = { width: evenWidth, height: evenHeight };
+
+      if (!kineticEnabled) {
+        const progressRatio = cues.length > 0 ? (i + 1) / cues.length : 1;
+        renderCueFrame(ctx, cue, renderSize, settings, progressRatio, SETTLED_POSE);
+      }
 
       for (let repeat = 0; repeat < repeatFrames; repeat++) {
+        if (kineticEnabled) {
+          const cueProgress = (repeat + 0.5) / repeatFrames;
+          const progressRatio = cues.length > 0 ? (i + cueProgress) / cues.length : 1;
+          const pose = computeCuePose(cue, cueProgress, durationMs, true, prevInQuote);
+          renderCueFrame(ctx, cue, renderSize, settings, progressRatio, pose);
+        }
+
         const timestampUs = frameIndex * frameDurationUs;
         const frame = new VideoFrame(canvas, {
           timestamp: timestampUs,
@@ -136,6 +143,7 @@ export async function exportMp4Blob(
         frameIndex += 1;
       }
 
+      prevInQuote = cue.kind === "word" ? cue.word.inQuote : cue.inQuote;
       onProgress(i + 1);
       await nextAnimationTick();
     }

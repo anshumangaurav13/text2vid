@@ -1,3 +1,4 @@
+import { SETTLED_POSE, type CuePose } from "../domain/motion.ts";
 import {
   resolveCanvasTheme,
   resolveFontFamily,
@@ -8,6 +9,7 @@ import {
 } from "../domain/types.ts";
 
 interface FittedWordLayout {
+  readonly fontSize: number;
   readonly fontString: string;
   readonly xStart: number;
   readonly focalCenterX: number;
@@ -89,6 +91,7 @@ function fitWordLayout(
 
   if (!settings.orpEnabled) {
     return {
+      fontSize,
       fontString,
       xStart: (size.width - totalW) / 2,
       focalCenterX: size.width / 2,
@@ -107,6 +110,7 @@ function fitWordLayout(
   const focalCenterX = xStart + leadW + beforeW + focalW / 2;
 
   return {
+    fontSize,
     fontString,
     xStart,
     focalCenterX,
@@ -122,16 +126,21 @@ function drawQuoteBar(
   ctx: CanvasRenderingContext2D,
   size: CanvasSize,
   accentColor: string,
+  scaleY: number,
 ): void {
+  if (scaleY <= 0.01) {
+    return;
+  }
   const barWidth = Math.max(2, Math.round(size.width / 220));
   const barX = Math.max(12, Math.round(size.width * 0.032));
-  const barTop = Math.round(size.height * 0.26);
-  const barHeight = Math.round(size.height * 0.48);
+  const fullHeight = Math.round(size.height * 0.48);
+  const scaledHeight = fullHeight * Math.min(1, Math.max(0, scaleY));
+  const barTop = Math.round((size.height - scaledHeight) / 2);
 
   ctx.save();
   ctx.fillStyle = accentColor;
   ctx.globalAlpha = 0.55;
-  ctx.fillRect(barX, barTop, barWidth, barHeight);
+  ctx.fillRect(barX, barTop, barWidth, scaledHeight);
   ctx.restore();
 }
 
@@ -159,6 +168,7 @@ export function renderCueFrame(
   size: CanvasSize,
   settings: RenderSettings,
   progressRatio = 0,
+  pose: CuePose = SETTLED_POSE,
 ): void {
   const theme = resolveCanvasTheme(settings);
   const fontFamily = resolveFontFamily(settings);
@@ -168,9 +178,9 @@ export function renderCueFrame(
   ctx.fillRect(0, 0, size.width, size.height);
 
   if (settings.editorialStyling && cue && cue.kind === "word" && cue.word.inQuote) {
-    drawQuoteBar(ctx, size, theme.accent);
+    drawQuoteBar(ctx, size, theme.accent, pose.quoteBarScaleY);
   } else if (settings.editorialStyling && cue && cue.kind === "pause" && cue.inQuote) {
-    drawQuoteBar(ctx, size, theme.accent);
+    drawQuoteBar(ctx, size, theme.accent, pose.quoteBarScaleY);
   }
 
   if (settings.progressBar) {
@@ -202,16 +212,23 @@ export function renderCueFrame(
   ctx.font = layout.fontString;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  const centerY = size.height / 2;
-  const wordAlpha = settings.editorialStyling && cue.word.inParenthetical ? 0.82 : 1;
-  const punctAlpha = 0.52 * wordAlpha;
+
+  const centerY = size.height / 2 + layout.fontSize * pose.translateYRatio;
+  ctx.translate(layout.focalCenterX, centerY);
+  ctx.scale(pose.scale, pose.scale);
+  ctx.translate(-layout.focalCenterX, -centerY);
+
+  const wordAlpha =
+    pose.opacity * (settings.editorialStyling && cue.word.inParenthetical ? 0.82 : 1);
+  const punctAlpha = 0.52 * wordAlpha * pose.punctOpacityFactor;
+  const punctShift = layout.fontSize * pose.punctOffsetRatio;
 
   let cursorX = layout.xStart;
 
   if (layout.leadingPunct.length > 0) {
     ctx.fillStyle = theme.foreground;
     ctx.globalAlpha = punctAlpha;
-    ctx.fillText(layout.leadingPunct, cursorX, centerY);
+    ctx.fillText(layout.leadingPunct, cursorX - punctShift, centerY);
     cursorX += ctx.measureText(layout.leadingPunct).width;
   }
 
@@ -224,7 +241,7 @@ export function renderCueFrame(
 
   if (layout.focal.length > 0) {
     ctx.fillStyle = theme.accent;
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = pose.opacity;
     ctx.fillText(layout.focal, cursorX, centerY);
     cursorX += ctx.measureText(layout.focal).width;
   }
@@ -239,7 +256,7 @@ export function renderCueFrame(
   if (layout.trailingPunct.length > 0) {
     ctx.fillStyle = theme.foreground;
     ctx.globalAlpha = punctAlpha;
-    ctx.fillText(layout.trailingPunct, cursorX, centerY);
+    ctx.fillText(layout.trailingPunct, cursorX + punctShift, centerY);
   }
 
   ctx.restore();
