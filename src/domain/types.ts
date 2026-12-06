@@ -19,7 +19,7 @@ export const DEFAULT_CADENCE_CONFIG: CadenceConfig = {
   longWordBoost: 0.25,
   clauseHold: 1.45,
   clauseGap: 0.4,
-  sentenceHold: 1.35,
+  sentenceHold: 1.55,
   sentenceGap: 0.75,
   paragraphGap: 1.6,
 };

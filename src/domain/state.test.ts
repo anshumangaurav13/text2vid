@@ -62,9 +62,12 @@ describe("reduceAppState", () => {
     expect(high.settings.wpm).toBe(900);
   });
 
-  it("defaults focal highlight off and updates/resets cadenceConfig while retokenizing cues", () => {
+  it("defaults focal highlight off, Ink palette, Georgia serif, and updates/resets cadenceConfig", () => {
     let state = createInitialState("Wait, now.");
     expect(state.settings.orpEnabled).toBe(false);
+    expect(state.settings.themePreset).toBe("ink");
+    expect(state.settings.fontId).toBe("serif");
+    expect(state.settings.cadenceConfig.sentenceHold).toBe(1.55);
     expect(state.cues).toHaveLength(4); // Wait, + clause pause + now. + sentence pause
 
     state = reduceAppState(state, {

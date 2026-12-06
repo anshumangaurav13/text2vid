@@ -38,7 +38,7 @@ describe("tokenizeScript", () => {
     expect(words).toEqual(["wait—", "really?", "test--", "now"]);
     expect(cues[0]).toMatchObject({ kind: "word", weight: 1.45 });
     expect(cues[1]).toMatchObject({ kind: "pause", reason: "clause", weight: 0.4 });
-    expect(cues[2]).toMatchObject({ kind: "word", weight: 1.35 });
+    expect(cues[2]).toMatchObject({ kind: "word", weight: 1.55 });
     expect(cues[3]).toMatchObject({ kind: "pause", reason: "sentence", weight: 0.75 });
   });
 
