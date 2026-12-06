@@ -5,6 +5,24 @@ export type ExportFormat = "gif" | "mp4";
 export type CadenceMode = "natural" | "uniform";
 export type PauseReason = "clause" | "sentence" | "paragraph";
 
+export interface CadenceConfig {
+  readonly longWordBoost: number;
+  readonly clauseHold: number;
+  readonly clauseGap: number;
+  readonly sentenceHold: number;
+  readonly sentenceGap: number;
+  readonly paragraphGap: number;
+}
+
+export const DEFAULT_CADENCE_CONFIG: CadenceConfig = {
+  longWordBoost: 0.25,
+  clauseHold: 1.45,
+  clauseGap: 0.0,
+  sentenceHold: 1.35,
+  sentenceGap: 0.75,
+  paragraphGap: 1.5,
+};
+
 export interface CanvasSize {
   readonly width: number;
   readonly height: number;
@@ -60,6 +78,7 @@ export type TokenCue =
 export interface RenderSettings {
   readonly wpm: number;
   readonly cadenceMode: CadenceMode;
+  readonly cadenceConfig: CadenceConfig;
   readonly sizePreset: SizePresetId;
   readonly themePreset: ThemePresetId;
   readonly customColors: CanvasTheme;

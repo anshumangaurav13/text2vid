@@ -20,12 +20,31 @@ import {
   resolveCanvasSize,
   SIZE_PRESETS,
   THEME_PRESETS,
+  type CadenceConfig,
   type CadenceMode,
   type ExportFormat,
   type FontId,
   type SizePresetId,
   type ThemePresetId,
 } from "./domain/types.ts";
+
+interface CadenceSliderSpec {
+  readonly key: keyof CadenceConfig;
+  readonly label: string;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly isBoost?: boolean;
+}
+
+const CADENCE_SLIDERS: readonly CadenceSliderSpec[] = [
+  { key: "longWordBoost", label: "Long word boost", min: 0, max: 0.8, step: 0.05, isBoost: true },
+  { key: "clauseHold", label: "Clause hold", min: 1, max: 2.5, step: 0.05 },
+  { key: "clauseGap", label: "Clause gap", min: 0, max: 1.5, step: 0.05 },
+  { key: "sentenceHold", label: "Sentence hold", min: 1, max: 2.5, step: 0.05 },
+  { key: "sentenceGap", label: "Sentence gap", min: 0, max: 2.5, step: 0.05 },
+  { key: "paragraphGap", label: "Paragraph gap", min: 0, max: 3.5, step: 0.05 },
+];
 import { isWebCodecsAvailable, runExport } from "./export/exportService.ts";
 import { renderCueFrame } from "./render/frameRenderer.ts";
 import { loadCustomFontFile } from "./ui/fontLoader.ts";
@@ -167,6 +186,17 @@ function mountApp(root: HTMLElement): void {
                 </div>
               </div>
 
+              <div class="cadence-tuning" id="cadence-tuning">
+                <div class="cadence-tuning-header">
+                  <span class="cadence-tuning-title">Cadence multipliers</span>
+                  <div class="cadence-tuning-actions">
+                    <button type="button" class="link-btn" id="copy-cadence-btn">Copy values</button>
+                    <button type="button" class="link-btn" id="reset-cadence-btn">Reset</button>
+                  </div>
+                </div>
+                <div id="cadence-sliders"></div>
+              </div>
+
               <div class="control-row">
                 <label class="control-label" for="size-select">Frame size</label>
                 <div class="control-value">
@@ -258,6 +288,10 @@ function mountApp(root: HTMLElement): void {
   const wpmRange = root.querySelector<HTMLInputElement>("#wpm-range")!;
   const wpmReadout = root.querySelector<HTMLSpanElement>("#wpm-readout")!;
   const cadenceInputs = root.querySelectorAll<HTMLInputElement>('input[name="cadence-mode"]');
+  const cadenceTuning = root.querySelector<HTMLDivElement>("#cadence-tuning")!;
+  const cadenceSlidersHost = root.querySelector<HTMLDivElement>("#cadence-sliders")!;
+  const copyCadenceBtn = root.querySelector<HTMLButtonElement>("#copy-cadence-btn")!;
+  const resetCadenceBtn = root.querySelector<HTMLButtonElement>("#reset-cadence-btn")!;
   const sizeSelect = root.querySelector<HTMLSelectElement>("#size-select")!;
   const themeGroup = root.querySelector<HTMLDivElement>("#theme-group")!;
   const customColorsRow = root.querySelector<HTMLDivElement>("#custom-colors")!;
@@ -270,6 +304,48 @@ function mountApp(root: HTMLElement): void {
   const orpToggle = root.querySelector<HTMLInputElement>("#orp-toggle")!;
   const editorialToggle = root.querySelector<HTMLInputElement>("#editorial-toggle")!;
   const progressToggle = root.querySelector<HTMLInputElement>("#progress-toggle")!;
+
+  const cadenceControls = new Map<
+    keyof CadenceConfig,
+    { input: HTMLInputElement; readout: HTMLSpanElement; spec: CadenceSliderSpec }
+  >();
+
+  for (const spec of CADENCE_SLIDERS) {
+    const row = document.createElement("div");
+    row.className = "cadence-row";
+
+    const label = document.createElement("label");
+    label.className = "control-label";
+    const inputId = `cadence-${spec.key}`;
+    label.htmlFor = inputId;
+    label.textContent = spec.label;
+
+    const valueWrap = document.createElement("div");
+    valueWrap.className = "control-value";
+
+    const input = document.createElement("input");
+    input.type = "range";
+    input.id = inputId;
+    input.className = "range-input";
+    input.min = String(spec.min);
+    input.max = String(spec.max);
+    input.step = String(spec.step);
+
+    const readout = document.createElement("span");
+    readout.className = "cadence-readout";
+
+    input.addEventListener("input", () => {
+      dispatch({
+        type: "UPDATE_CADENCE_CONFIG",
+        patch: { [spec.key]: Number(input.value) },
+      });
+    });
+
+    valueWrap.append(input, readout);
+    row.append(label, valueWrap);
+    cadenceSlidersHost.appendChild(row);
+    cadenceControls.set(spec.key, { input, readout, spec });
+  }
 
   for (const preset of SIZE_PRESETS) {
     const opt = document.createElement("option");
@@ -393,6 +469,16 @@ function mountApp(root: HTMLElement): void {
 
     for (const radio of cadenceInputs) {
       radio.checked = radio.value === state.settings.cadenceMode;
+    }
+
+    cadenceTuning.hidden = state.settings.cadenceMode !== "natural";
+    const baseMs = 60_000 / Math.max(1, state.settings.wpm);
+    for (const [key, control] of cadenceControls) {
+      const value = state.settings.cadenceConfig[key];
+      control.input.value = String(value);
+      const ms = Math.round(baseMs * value);
+      const prefix = control.spec.isBoost ? "+" : "";
+      control.readout.textContent = `${prefix}${value.toFixed(2)}x · ${ms}ms`;
     }
 
     sizeSelect.value = state.settings.sizePreset;
@@ -530,6 +616,31 @@ function mountApp(root: HTMLElement): void {
       }
     });
   }
+
+  resetCadenceBtn.addEventListener("click", () => {
+    dispatch({ type: "RESET_CADENCE_CONFIG" });
+  });
+
+  copyCadenceBtn.addEventListener("click", async () => {
+    const c = state.settings.cadenceConfig;
+    const summary =
+      `wpm=${state.settings.wpm}, ` +
+      `longWordBoost=${c.longWordBoost.toFixed(2)}, ` +
+      `clauseHold=${c.clauseHold.toFixed(2)}, ` +
+      `clauseGap=${c.clauseGap.toFixed(2)}, ` +
+      `sentenceHold=${c.sentenceHold.toFixed(2)}, ` +
+      `sentenceGap=${c.sentenceGap.toFixed(2)}, ` +
+      `paragraphGap=${c.paragraphGap.toFixed(2)}`;
+    try {
+      await navigator.clipboard.writeText(summary);
+      copyCadenceBtn.textContent = "Copied";
+      window.setTimeout(() => {
+        copyCadenceBtn.textContent = "Copy values";
+      }, 1500);
+    } catch {
+      copyCadenceBtn.textContent = summary;
+    }
+  });
 
   sizeSelect.addEventListener("change", () => {
     dispatch({

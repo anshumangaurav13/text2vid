@@ -61,4 +61,18 @@ describe("reduceAppState", () => {
     });
     expect(high.settings.wpm).toBe(900);
   });
+
+  it("updates and resets cadenceConfig while retokenizing cues", () => {
+    let state = createInitialState("Wait, now.");
+    expect(state.cues).toHaveLength(3); // Wait, + now. + sentence pause
+
+    state = reduceAppState(state, {
+      type: "UPDATE_CADENCE_CONFIG",
+      patch: { clauseGap: 0.5 },
+    });
+    expect(state.cues).toHaveLength(4); // adds clause pause cue
+
+    state = reduceAppState(state, { type: "RESET_CADENCE_CONFIG" });
+    expect(state.cues).toHaveLength(3);
+  });
 });

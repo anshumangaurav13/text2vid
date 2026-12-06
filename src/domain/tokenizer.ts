@@ -1,4 +1,10 @@
-import type { CadenceMode, TokenCue, WordMeta } from "./types.ts";
+import {
+  DEFAULT_CADENCE_CONFIG,
+  type CadenceConfig,
+  type CadenceMode,
+  type TokenCue,
+  type WordMeta,
+} from "./types.ts";
 
 const LEADING_PUNCT_RE = /^([^\p{L}\p{N}]*)(.*)$/su;
 const TRAILING_PUNCT_RE = /^(.*?)([^\p{L}\p{N}]*)$/su;
@@ -6,7 +12,6 @@ const TRAILING_PUNCT_RE = /^(.*?)([^\p{L}\p{N}]*)$/su;
 const STANDALONE_DASH_RE = /^(?:—|–|--)$/;
 const STANDALONE_ELLIPSIS_RE = /^(?:\.\.\.|…)$/;
 
-// Split inline em-dashes, en-dashes, double-hyphens, and mid-word ellipses while keeping trailing punctuation attached.
 const INLINE_BREAK_SPLIT_RE = /(?<=[^\s])(—|–|--|\.\.\.|…)(?=[^\s])/g;
 
 const OPENING_DOUBLE_QUOTE_RE = /[“«]/g;
@@ -15,8 +20,8 @@ const STRAIGHT_DOUBLE_QUOTE_RE = /"/g;
 const OPENING_SINGLE_QUOTE_RE = /(?:^|[\s(\[{—–])([‘'])/g;
 const CLOSING_SINGLE_QUOTE_RE = /([’'])(?=$|[\s.,!?;:)\]}—–])/g;
 
-const CLAUSE_END_RE = /(?:,|;|:|—|–|--|\.\.\.|…)[”’"')\]»]*$/;
-const SENTENCE_END_RE = /(?:[.!?])[”’"')\]»]*$/;
+const CLAUSE_END_RE = /(?:,|;|:|—|–|--)[”’"')\]»]*$/;
+const SENTENCE_END_RE = /(?:[.!?]|\.\.\.|…)[”’"')\]»]*$/;
 const ALL_CAPS_RE = /^[\p{Lu}]{2,}$/u;
 const NUMERIC_RE = /\d/;
 
@@ -86,14 +91,11 @@ function expandRawToken(raw: string): string[] {
     return [raw];
   }
 
-  // Split around inline em-dashes, en-dashes, double hyphens, and ellipses:
-  // "wait—really?" -> ["wait—", "really?"]
   const withMarkers = raw.replace(INLINE_BREAK_SPLIT_RE, "$1\u0000");
   const dashSplit = withMarkers.split("\u0000").filter(Boolean);
 
   const result: string[] = [];
   for (const part of dashSplit) {
-    // Split very long hyphenated compounds (>11 chars, e.g. "state-of-the-art") so text stays legible.
     if (part.includes("-") && !part.startsWith("-") && !part.endsWith("-") && part.length > 11) {
       const segments = part.split("-");
       if (segments.length >= 2 && segments.every((s) => s.length > 0)) {
@@ -104,7 +106,6 @@ function expandRawToken(raw: string): string[] {
       }
     }
 
-    // Split long alphabetic slash pairs ("input/output") while leaving URLs and numeric dates intact.
     if (
       part.includes("/") &&
       !part.includes("://") &&
@@ -129,21 +130,24 @@ function countMatches(text: string, pattern: RegExp): number {
   return matches ? matches.length : 0;
 }
 
-function computeWordWeight(core: string, trailingPunct: string): number {
+function computeWordWeight(
+  core: string,
+  trailingPunct: string,
+  config: CadenceConfig,
+): number {
   let weight = 1.0;
 
-  if (core.length >= 13) {
-    weight = 1.4;
-  } else if (core.length >= 9) {
-    weight = 1.22;
-  } else if (ALL_CAPS_RE.test(core) || NUMERIC_RE.test(core)) {
-    weight = 1.18;
+  if (core.length > 6 && config.longWordBoost > 0) {
+    const ratio = Math.min(1, (core.length - 6) / 8);
+    weight += config.longWordBoost * ratio;
+  } else if ((ALL_CAPS_RE.test(core) || NUMERIC_RE.test(core)) && config.longWordBoost > 0) {
+    weight += config.longWordBoost * 0.4;
   }
 
   if (SENTENCE_END_RE.test(trailingPunct)) {
-    weight = Math.max(weight, 1.35);
+    weight = Math.max(weight, config.sentenceHold);
   } else if (CLAUSE_END_RE.test(trailingPunct)) {
-    weight = Math.max(weight, 1.25);
+    weight = Math.max(weight, config.clauseHold);
   }
 
   return weight;
@@ -152,6 +156,7 @@ function computeWordWeight(core: string, trailingPunct: string): number {
 export function tokenizeScript(
   rawText: string,
   cadenceMode: CadenceMode,
+  cadenceConfig: CadenceConfig = DEFAULT_CADENCE_CONFIG,
 ): readonly TokenCue[] {
   const cues: TokenCue[] = [];
   const paragraphs = rawText.split(/\r?\n\s*\r?\n/);
@@ -172,7 +177,6 @@ export function tokenizeScript(
 
       for (const raw of rawTokens) {
         for (const piece of expandRawToken(raw)) {
-          // Merge standalone spaced dashes/ellipses ("wait — really") onto the preceding word.
           if (
             (STANDALONE_DASH_RE.test(piece) || STANDALONE_ELLIPSIS_RE.test(piece)) &&
             expanded.length > 0
@@ -196,7 +200,9 @@ export function tokenizeScript(
         const closesParen = countMatches(token, /[)\]]/g);
 
         const opensSingle =
-          token.startsWith("'") || token.startsWith("‘") ? 1 : countMatches(token, OPENING_SINGLE_QUOTE_RE);
+          token.startsWith("'") || token.startsWith("‘")
+            ? 1
+            : countMatches(token, OPENING_SINGLE_QUOTE_RE);
         const closesSingle =
           (token.endsWith("'") || token.endsWith("’")) && !token.endsWith("s'")
             ? 1
@@ -226,10 +232,12 @@ export function tokenizeScript(
         cues.push({
           kind: "word",
           word,
-          weight: cadenceMode === "natural" ? computeWordWeight(parts.core, parts.trailingPunct) : 1.0,
+          weight:
+            cadenceMode === "natural"
+              ? computeWordWeight(parts.core, parts.trailingPunct, cadenceConfig)
+              : 1.0,
         });
 
-        // Update quote & paren state after the token.
         if (opensDouble > 0 || closesDouble > 0) {
           if (opensDouble > closesDouble) {
             doubleQuoteOpen = true;
@@ -251,30 +259,36 @@ export function tokenizeScript(
         const quoteForPause = doubleQuoteOpen || singleQuoteOpen;
 
         if (SENTENCE_END_RE.test(token)) {
-          cues.push({
-            kind: "pause",
-            reason: "sentence",
-            weight: cadenceMode === "natural" ? 1.1 : 1.0,
-            inQuote: quoteForPause,
-          });
+          const gapWeight = cadenceMode === "natural" ? cadenceConfig.sentenceGap : 1.0;
+          if (gapWeight > 0) {
+            cues.push({
+              kind: "pause",
+              reason: "sentence",
+              weight: gapWeight,
+              inQuote: quoteForPause,
+            });
+          }
         } else if (CLAUSE_END_RE.test(token)) {
-          cues.push({
-            kind: "pause",
-            reason: "clause",
-            weight: cadenceMode === "natural" ? 0.55 : 1.0,
-            inQuote: quoteForPause,
-          });
+          const gapWeight = cadenceMode === "natural" ? cadenceConfig.clauseGap : 1.0;
+          if (gapWeight > 0) {
+            cues.push({
+              kind: "pause",
+              reason: "clause",
+              weight: gapWeight,
+              inQuote: quoteForPause,
+            });
+          }
         }
       }
 
-      // Single line break inside a paragraph gets a short breath if the line didn't just pause.
       if (expanded.length > 0 && lIdx < lines.length - 1) {
         const last = cues[cues.length - 1];
-        if (last && last.kind !== "pause") {
+        const lineGapWeight = cadenceMode === "natural" ? cadenceConfig.clauseGap : 1.0;
+        if (last && last.kind !== "pause" && lineGapWeight > 0) {
           cues.push({
             kind: "pause",
             reason: "clause",
-            weight: cadenceMode === "natural" ? 0.65 : 1.0,
+            weight: lineGapWeight,
             inQuote: doubleQuoteOpen || singleQuoteOpen,
           });
         }
@@ -282,21 +296,24 @@ export function tokenizeScript(
     }
 
     if (paragraphHasWords && pIdx < paragraphs.length - 1) {
-      const last = cues[cues.length - 1];
-      if (last && last.kind === "pause") {
-        cues[cues.length - 1] = {
-          kind: "pause",
-          reason: "paragraph",
-          weight: cadenceMode === "natural" ? 1.85 : 1.0,
-          inQuote: doubleQuoteOpen || singleQuoteOpen,
-        };
-      } else {
-        cues.push({
-          kind: "pause",
-          reason: "paragraph",
-          weight: cadenceMode === "natural" ? 1.85 : 1.0,
-          inQuote: doubleQuoteOpen || singleQuoteOpen,
-        });
+      const paraGapWeight = cadenceMode === "natural" ? cadenceConfig.paragraphGap : 1.0;
+      if (paraGapWeight > 0) {
+        const last = cues[cues.length - 1];
+        if (last && last.kind === "pause") {
+          cues[cues.length - 1] = {
+            kind: "pause",
+            reason: "paragraph",
+            weight: paraGapWeight,
+            inQuote: doubleQuoteOpen || singleQuoteOpen,
+          };
+        } else {
+          cues.push({
+            kind: "pause",
+            reason: "paragraph",
+            weight: paraGapWeight,
+            inQuote: doubleQuoteOpen || singleQuoteOpen,
+          });
+        }
       }
     }
   }
@@ -307,7 +324,7 @@ export function tokenizeScript(
 export function computeCueDurationMs(cue: TokenCue, wpm: number): number {
   const safeWpm = Math.max(1, wpm);
   const baseMs = 60_000 / safeWpm;
-  return Math.max(30, Math.round(baseMs * cue.weight));
+  return Math.max(20, Math.round(baseMs * cue.weight));
 }
 
 export function computeTotalDurationMs(cues: readonly TokenCue[], wpm: number): number {

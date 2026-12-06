@@ -36,8 +36,21 @@ describe("tokenizeScript", () => {
     const cues = tokenizeScript("wait—really? test--now", "natural");
     const words = cues.filter((c) => c.kind === "word").map((c) => c.word.text);
     expect(words).toEqual(["wait—", "really?", "test--", "now"]);
-    expect(cues[1]).toMatchObject({ kind: "pause", reason: "clause" });
-    expect(cues[3]).toMatchObject({ kind: "pause", reason: "sentence" });
+    // Default natural mode holds clause words without emitting blank clause gap frames.
+    expect(cues[0]).toMatchObject({ kind: "word", weight: 1.45 });
+    expect(cues[1]).toMatchObject({ kind: "word", weight: 1.35 });
+    expect(cues[2]).toMatchObject({ kind: "pause", reason: "sentence" });
+
+    // Enabling clauseGap emits explicit clause pause cues.
+    const withClauseGap = tokenizeScript("wait—really?", "natural", {
+      longWordBoost: 0.25,
+      clauseHold: 1.45,
+      clauseGap: 0.4,
+      sentenceHold: 1.35,
+      sentenceGap: 0.75,
+      paragraphGap: 1.5,
+    });
+    expect(withClauseGap[1]).toMatchObject({ kind: "pause", reason: "clause", weight: 0.4 });
   });
 
   it("merges standalone spaced dashes and ellipses onto the preceding word", () => {
@@ -66,7 +79,14 @@ describe("tokenizeScript", () => {
   });
 
   it("tracks quotation blocks accurately without tripping on apostrophes", () => {
-    const cues = tokenizeScript('“Wait, don’t stop,” she said.', "natural");
+    const cues = tokenizeScript('“Wait, don’t stop,” she said.', "natural", {
+      longWordBoost: 0.25,
+      clauseHold: 1.45,
+      clauseGap: 0.35,
+      sentenceHold: 1.35,
+      sentenceGap: 0.75,
+      paragraphGap: 1.5,
+    });
     const words = cues.filter((c) => c.kind === "word");
     expect(words.map((w) => [w.word.text, w.word.inQuote])).toEqual([
       ["“Wait,", true],

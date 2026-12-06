@@ -448,6 +448,74 @@ textarea {
   display: none;
 }
 
+.cadence-tuning {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  background: var(--bg);
+  border-radius: var(--radius);
+}
+
+.cadence-tuning[hidden] {
+  display: none;
+}
+
+.cadence-tuning-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.cadence-tuning-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.cadence-tuning-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.cadence-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.cadence-row .control-label {
+  color: var(--ink-muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.cadence-row .control-value {
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.cadence-row .range-input {
+  flex: 1;
+  min-width: 68px;
+  max-width: 116px;
+  width: auto;
+}
+
+.cadence-readout {
+  min-width: 92px;
+  text-align: right;
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .swatch-field {
   display: inline-flex;
   align-items: center;
@@ -562,6 +630,28 @@ textarea {
   .control-row {
     flex-wrap: wrap;
     gap: 0.5rem;
+  }
+
+  .cadence-tuning {
+    gap: 0.6875rem;
+  }
+
+  .cadence-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+  }
+
+  .cadence-row .control-value {
+    justify-content: space-between;
+  }
+
+  .cadence-row .range-input {
+    max-width: none;
+  }
+
+  .cadence-readout {
+    min-width: 0;
   }
 }
 

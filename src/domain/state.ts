@@ -1,10 +1,12 @@
 import { tokenizeScript } from "./tokenizer.ts";
-import type {
-  ExportFormat,
-  ExportState,
-  PlaybackState,
-  RenderSettings,
-  TokenCue,
+import {
+  DEFAULT_CADENCE_CONFIG,
+  type CadenceConfig,
+  type ExportFormat,
+  type ExportState,
+  type PlaybackState,
+  type RenderSettings,
+  type TokenCue,
 } from "./types.ts";
 
 export const MIN_WPM = 60;
@@ -53,6 +55,8 @@ export interface AppState {
 export type AppEvent =
   | { readonly type: "SET_SCRIPT"; readonly script: string }
   | { readonly type: "UPDATE_SETTINGS"; readonly patch: Partial<RenderSettings> }
+  | { readonly type: "UPDATE_CADENCE_CONFIG"; readonly patch: Partial<CadenceConfig> }
+  | { readonly type: "RESET_CADENCE_CONFIG" }
   | { readonly type: "PLAY" }
   | { readonly type: "PAUSE" }
   | { readonly type: "TOGGLE_PLAY" }
@@ -82,6 +86,7 @@ export function createInitialState(initialScript = DEFAULT_SAMPLE_TEXT): AppStat
   const settings: RenderSettings = {
     wpm: 240,
     cadenceMode: "natural",
+    cadenceConfig: DEFAULT_CADENCE_CONFIG,
     sizePreset: "classic",
     themePreset: "gallery",
     customColors: { background: "#FFFFFF", foreground: "#111111", accent: "#DC2626" },
@@ -92,7 +97,7 @@ export function createInitialState(initialScript = DEFAULT_SAMPLE_TEXT): AppStat
     editorialStyling: true,
     progressBar: true,
   };
-  const cues = tokenizeScript(initialScript, settings.cadenceMode);
+  const cues = tokenizeScript(initialScript, settings.cadenceMode, settings.cadenceConfig);
   return {
     script: initialScript,
     cues,
@@ -113,7 +118,11 @@ function clampCueIndex(index: number, totalCues: number): number {
 export function reduceAppState(state: AppState, event: AppEvent): AppState {
   switch (event.type) {
     case "SET_SCRIPT": {
-      const cues = tokenizeScript(event.script, state.settings.cadenceMode);
+      const cues = tokenizeScript(
+        event.script,
+        state.settings.cadenceMode,
+        state.settings.cadenceConfig,
+      );
       return {
         ...state,
         script: event.script,
@@ -129,9 +138,11 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         ...event.patch,
         wpm: event.patch.wpm !== undefined ? clampWpm(event.patch.wpm) : state.settings.wpm,
       };
-      const needsRetokenize = nextSettings.cadenceMode !== state.settings.cadenceMode;
+      const needsRetokenize =
+        nextSettings.cadenceMode !== state.settings.cadenceMode ||
+        nextSettings.cadenceConfig !== state.settings.cadenceConfig;
       const cues = needsRetokenize
-        ? tokenizeScript(state.script, nextSettings.cadenceMode)
+        ? tokenizeScript(state.script, nextSettings.cadenceMode, nextSettings.cadenceConfig)
         : state.cues;
       return {
         ...state,
@@ -139,6 +150,47 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         cues,
         currentCueIndex: clampCueIndex(state.currentCueIndex, cues.length),
         playback: cues.length === 0 ? { kind: "idle" } : state.playback,
+      };
+    }
+
+    case "UPDATE_CADENCE_CONFIG": {
+      const nextConfig: CadenceConfig = {
+        ...state.settings.cadenceConfig,
+        ...event.patch,
+      };
+      const nextSettings: RenderSettings = {
+        ...state.settings,
+        cadenceConfig: nextConfig,
+      };
+      const cues = tokenizeScript(
+        state.script,
+        nextSettings.cadenceMode,
+        nextSettings.cadenceConfig,
+      );
+      return {
+        ...state,
+        settings: nextSettings,
+        cues,
+        currentCueIndex: clampCueIndex(state.currentCueIndex, cues.length),
+        playback: cues.length === 0 ? { kind: "idle" } : state.playback,
+      };
+    }
+
+    case "RESET_CADENCE_CONFIG": {
+      const nextSettings: RenderSettings = {
+        ...state.settings,
+        cadenceConfig: DEFAULT_CADENCE_CONFIG,
+      };
+      const cues = tokenizeScript(
+        state.script,
+        nextSettings.cadenceMode,
+        nextSettings.cadenceConfig,
+      );
+      return {
+        ...state,
+        settings: nextSettings,
+        cues,
+        currentCueIndex: clampCueIndex(state.currentCueIndex, cues.length),
       };
     }
 
