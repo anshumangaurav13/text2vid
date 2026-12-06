@@ -449,11 +449,8 @@ textarea {
 }
 
 .cadence-tuning {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
   margin-bottom: 0.75rem;
-  padding: 0.75rem 0.875rem;
+  padding: 0.5rem 0.875rem;
   background: var(--bg);
   border-radius: var(--radius);
 }
@@ -462,17 +459,50 @@ textarea {
   display: none;
 }
 
-.cadence-tuning-header {
+.cadence-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.cadence-tuning-title {
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.cadence-summary::-webkit-details-marker {
+  display: none;
+}
+
+.cadence-summary::after {
+  content: "+";
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--ink-muted);
+}
+
+.cadence-tuning[open] > .cadence-summary {
+  color: var(--ink);
+  margin-bottom: 0.5rem;
+}
+
+.cadence-tuning[open] > .cadence-summary::after {
+  content: "−";
+}
+
+.cadence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-bottom: 0.25rem;
+}
+
+.cadence-tuning-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.75rem;
 }
 
 .cadence-tuning-actions {

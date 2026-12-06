@@ -93,7 +93,7 @@ export function createInitialState(initialScript = DEFAULT_SAMPLE_TEXT): AppStat
     fontId: "sample",
     customFontFamily: null,
     customFontLabel: null,
-    orpEnabled: true,
+    orpEnabled: false,
     editorialStyling: true,
     progressBar: true,
   };

@@ -62,17 +62,20 @@ describe("reduceAppState", () => {
     expect(high.settings.wpm).toBe(900);
   });
 
-  it("updates and resets cadenceConfig while retokenizing cues", () => {
+  it("defaults focal highlight off and updates/resets cadenceConfig while retokenizing cues", () => {
     let state = createInitialState("Wait, now.");
-    expect(state.cues).toHaveLength(3); // Wait, + now. + sentence pause
+    expect(state.settings.orpEnabled).toBe(false);
+    expect(state.cues).toHaveLength(4); // Wait, + clause pause + now. + sentence pause
 
     state = reduceAppState(state, {
       type: "UPDATE_CADENCE_CONFIG",
-      patch: { clauseGap: 0.5 },
+      patch: { clauseGap: 0 },
     });
-    expect(state.cues).toHaveLength(4); // adds clause pause cue
+    expect(state.cues).toHaveLength(3); // omits clause pause cue when clauseGap is 0
 
     state = reduceAppState(state, { type: "RESET_CADENCE_CONFIG" });
-    expect(state.cues).toHaveLength(3);
+    expect(state.cues).toHaveLength(4);
+    expect(state.settings.cadenceConfig.clauseGap).toBe(0.4);
+    expect(state.settings.cadenceConfig.paragraphGap).toBe(1.6);
   });
 });

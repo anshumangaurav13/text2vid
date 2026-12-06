@@ -186,16 +186,18 @@ function mountApp(root: HTMLElement): void {
                 </div>
               </div>
 
-              <div class="cadence-tuning" id="cadence-tuning">
-                <div class="cadence-tuning-header">
-                  <span class="cadence-tuning-title">Cadence multipliers</span>
-                  <div class="cadence-tuning-actions">
-                    <button type="button" class="link-btn" id="copy-cadence-btn">Copy values</button>
-                    <button type="button" class="link-btn" id="reset-cadence-btn">Reset</button>
+              <details class="cadence-tuning" id="cadence-tuning">
+                <summary class="cadence-summary">Cadence multipliers</summary>
+                <div class="cadence-body">
+                  <div class="cadence-tuning-header">
+                    <div class="cadence-tuning-actions">
+                      <button type="button" class="link-btn" id="copy-cadence-btn">Copy values</button>
+                      <button type="button" class="link-btn" id="reset-cadence-btn">Reset</button>
+                    </div>
                   </div>
+                  <div id="cadence-sliders"></div>
                 </div>
-                <div id="cadence-sliders"></div>
-              </div>
+              </details>
 
               <div class="control-row">
                 <label class="control-label" for="size-select">Frame size</label>
@@ -288,7 +290,7 @@ function mountApp(root: HTMLElement): void {
   const wpmRange = root.querySelector<HTMLInputElement>("#wpm-range")!;
   const wpmReadout = root.querySelector<HTMLSpanElement>("#wpm-readout")!;
   const cadenceInputs = root.querySelectorAll<HTMLInputElement>('input[name="cadence-mode"]');
-  const cadenceTuning = root.querySelector<HTMLDivElement>("#cadence-tuning")!;
+  const cadenceTuning = root.querySelector<HTMLDetailsElement>("#cadence-tuning")!;
   const cadenceSlidersHost = root.querySelector<HTMLDivElement>("#cadence-sliders")!;
   const copyCadenceBtn = root.querySelector<HTMLButtonElement>("#copy-cadence-btn")!;
   const resetCadenceBtn = root.querySelector<HTMLButtonElement>("#reset-cadence-btn")!;

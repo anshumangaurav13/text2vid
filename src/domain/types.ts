@@ -17,10 +17,10 @@ export interface CadenceConfig {
 export const DEFAULT_CADENCE_CONFIG: CadenceConfig = {
   longWordBoost: 0.25,
   clauseHold: 1.45,
-  clauseGap: 0.0,
+  clauseGap: 0.4,
   sentenceHold: 1.35,
   sentenceGap: 0.75,
-  paragraphGap: 1.5,
+  paragraphGap: 1.6,
 };
 
 export interface CanvasSize {
