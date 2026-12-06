@@ -1,4 +1,4 @@
-export type SizePresetId = "classic" | "square" | "wide" | "vertical";
+export type SizePresetId = "classic" | "wide" | "square" | "vertical" | "card";
 export type ThemePresetId = "gallery" | "ink" | "paper" | "custom";
 export type FontId = "sample" | "sans" | "serif" | "mono" | "custom";
 export type ExportFormat = "gif" | "mp4";
@@ -9,6 +9,8 @@ export type MotionMode =
   | "flow-up"
   | "pop"
   | "arc"
+  | "stream-horizontal"
+  | "stream-vertical"
   | "instant";
 
 export interface MotionPresetOption {
@@ -20,10 +22,16 @@ export const MOTION_PRESETS: readonly MotionPresetOption[] = [
   { id: "rise", label: "Settle up" },
   { id: "glide-left", label: "Right → Left" },
   { id: "flow-up", label: "Bottom → Top" },
+  { id: "stream-horizontal", label: "Stream R → L" },
+  { id: "stream-vertical", label: "Stream B → T" },
   { id: "pop", label: "Elastic pop" },
   { id: "arc", label: "Arc swing" },
   { id: "instant", label: "Instant" },
 ];
+
+export function isContinuousStreamMotion(mode: MotionMode): boolean {
+  return mode === "stream-horizontal" || mode === "stream-vertical";
+}
 export type UnitMode = "word" | "phrase";
 export type TextEmphasis = "none" | "italic" | "bold" | "bold-italic";
 export type PauseReason = "clause" | "sentence" | "paragraph";
@@ -149,10 +157,11 @@ export type ExportState =
     };
 
 export const SIZE_PRESETS: readonly SizePreset[] = [
-  { id: "classic", label: "600 × 150", size: { width: 600, height: 150 } },
-  { id: "wide", label: "1280 × 720", size: { width: 1280, height: 720 } },
-  { id: "square", label: "1080 × 1080", size: { width: 1080, height: 1080 } },
-  { id: "vertical", label: "720 × 1280", size: { width: 720, height: 1280 } },
+  { id: "classic", label: "Strip 4:1 · 800 × 200", size: { width: 800, height: 200 } },
+  { id: "wide", label: "Landscape 16:9 · 1280 × 720", size: { width: 1280, height: 720 } },
+  { id: "square", label: "Square 1:1 · 1080 × 1080", size: { width: 1080, height: 1080 } },
+  { id: "vertical", label: "Portrait 9:16 · 720 × 1280", size: { width: 720, height: 1280 } },
+  { id: "card", label: "Editorial 4:3 · 960 × 720", size: { width: 960, height: 720 } },
 ];
 
 export const THEME_PRESETS: readonly ThemePreset[] = [
