@@ -1,15 +1,16 @@
 # text2vid
 
-Browser-based TypeScript app that turns prose into kinetic typography video (`.mp4`) or animated `.gif` with live canvas preview and natural reading cadence.
+Browser-based TypeScript app that turns text and Markdown into kinetic typography video (`.mp4`) or animated `.gif` with live canvas preview and natural reading cadence.
+
+**Live app:** https://anshumangaurav13.github.io/text2vid/
 
 ## Features
 
-- **Kinetic typography motion:** Word entrances use ease-out deceleration (`Slow In & Out`), overshoot scale on emphasis (`!`/acronyms), lagging outer punctuation (`Secondary Action`), and smooth quote-bar scaling (`Kinetic` or `Instant` mode, respecting `prefers-reduced-motion`).
-- **Linguistic tokenization & natural cadence:** Splits inline em-dashes (`—`), en-dashes (`–`), double hyphens (`--`), ellipses (`...`, `…`), long hyphenated compounds, and alphabetic slashes; weights durations by word length, clause/sentence punctuation, and paragraph breaks (`60–900 WPM`, with tunable cadence multipliers).
-- **Editorial punctuation & quotation rendering:** Tracks quotation blocks (`“...”`, `"..."`, `‘...’`) without tripping on apostrophes, renders a steady accent quote bar, italicizes parenthetical asides `(...)`, de-emphasizes outer punctuation, and supports optional ORP focal highlighting.
-- **Live `<canvas>` preview:** 60fps `requestAnimationFrame` preview with Play/Pause, step navigation, timeline scrubber, progress bar toggle, and keyboard shortcuts (`Space`, `ArrowLeft`, `ArrowRight`).
-- **Client-side exports:** **GIF** (`gifenc` with kinetic entrance slices and per-cue delays) and **MP4** (`WebCodecs` H.264 + `mp4-muxer` at 30 fps CFR).
-- **Customization:** Frame size presets (`600 × 150`, `1280 × 720`, `1080 × 1080`, `720 × 1280`), palette presets + custom colors, `.txt` drag-and-drop, and custom `.ttf`/`.otf`/`.woff2` font loading.
+- **Markdown headings & emphasis:** `#`–`###` headings render as dedicated title cards, `> ` blockquotes render with a left accent bar, and `*italic*`, `**bold**`, `***bold italic***`, and `[label](url)` links follow standard Markdown rules.
+- **Kinetic typography motion:** Word entrances use ease-out deceleration (`Slow In & Out`), overshoot scale on emphasis (`!`/acronyms), lagging outer punctuation (`Secondary Action`), and smooth quote-bar scaling (`Kinetic` or `Instant`, respecting `prefers-reduced-motion`).
+- **Word & phrase grouping:** Switch between single-word RSVP and smart `Phrase` chunking (groups short adjacent words without crossing punctuation or bold emphasis).
+- **Linguistic tokenization & natural cadence:** Splits inline em-dashes (`—`), en-dashes (`–`), double hyphens (`--`), ellipses (`...`, `…`), long hyphenated compounds, and alphabetic slashes; weights durations (`60–900 WPM`, with tunable cadence multipliers).
+- **Off-main-thread exports & saved settings:** Runs GIF (`gifenc`) and MP4 (`WebCodecs` H.264 + `mp4-muxer`) encoding inside an `OffscreenCanvas` Web Worker when supported, and persists preferences in `localStorage`.
 
 ## Development
 

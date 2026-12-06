@@ -19,6 +19,7 @@ import {
 } from "./domain/tokenizer.ts";
 import {
   BUILTIN_FONTS,
+  isCueInQuote,
   resolveCanvasSize,
   SIZE_PRESETS,
   THEME_PRESETS,
@@ -29,6 +30,7 @@ import {
   type MotionMode,
   type SizePresetId,
   type ThemePresetId,
+  type UnitMode,
 } from "./domain/types.ts";
 
 interface CadenceSliderSpec {
@@ -48,9 +50,10 @@ const CADENCE_SLIDERS: readonly CadenceSliderSpec[] = [
   { key: "sentenceGap", label: "Sentence gap", min: 0, max: 2.5, step: 0.05 },
   { key: "paragraphGap", label: "Paragraph gap", min: 0, max: 3.5, step: 0.05 },
 ];
-import { isWebCodecsAvailable, runExport } from "./export/exportService.ts";
+import { isWebCodecsAvailable, runExport, type FontPayload } from "./export/exportService.ts";
 import { renderCueFrame } from "./render/frameRenderer.ts";
-import { loadCustomFontFile } from "./ui/fontLoader.ts";
+import { ensureSampleFontLoaded, loadCustomFontFile } from "./ui/fontLoader.ts";
+import { loadStoredSettings, saveStoredSettings } from "./ui/storage.ts";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) {
@@ -79,9 +82,16 @@ function mountApp(root: HTMLElement): void {
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const storedSettings = loadStoredSettings();
   let selectedFormat: ExportFormat = mp4Supported ? "mp4" : "gif";
-  let state: AppState = createInitialState(DEFAULT_SAMPLE_TEXT, prefersReducedMotion);
+  let state: AppState = createInitialState(
+    DEFAULT_SAMPLE_TEXT,
+    prefersReducedMotion,
+    storedSettings,
+  );
   let activeBlobUrl: string | null = null;
+  let customFontBuffer: ArrayBuffer | null = null;
+  let sampleFontBuffer: ArrayBuffer | null = null;
   let rafId: number | null = null;
   let cueStartedAt = 0;
 
@@ -177,6 +187,20 @@ function mountApp(root: HTMLElement): void {
                     value="${state.settings.wpm}"
                   />
                   <span class="tabular-readout" id="wpm-readout">240 wpm</span>
+                </div>
+              </div>
+
+              <div class="control-row">
+                <span class="control-label">Grouping</span>
+                <div class="segmented" id="unit-group" role="radiogroup" aria-label="Text grouping">
+                  <label class="segmented-option">
+                    <input type="radio" name="unit-mode" value="word" />
+                    <span>Word</span>
+                  </label>
+                  <label class="segmented-option">
+                    <input type="radio" name="unit-mode" value="phrase" />
+                    <span>Phrase</span>
+                  </label>
                 </div>
               </div>
 
@@ -311,6 +335,7 @@ function mountApp(root: HTMLElement): void {
   const scriptInput = root.querySelector<HTMLTextAreaElement>("#script-input")!;
   const wpmRange = root.querySelector<HTMLInputElement>("#wpm-range")!;
   const wpmReadout = root.querySelector<HTMLSpanElement>("#wpm-readout")!;
+  const unitInputs = root.querySelectorAll<HTMLInputElement>('input[name="unit-mode"]');
   const cadenceInputs = root.querySelectorAll<HTMLInputElement>('input[name="cadence-mode"]');
   const cadenceTuning = root.querySelector<HTMLDetailsElement>("#cadence-tuning")!;
   const cadenceSlidersHost = root.querySelector<HTMLDivElement>("#cadence-sliders")!;
@@ -447,11 +472,7 @@ function mountApp(root: HTMLElement): void {
         ? (state.cues[(state.currentCueIndex - 1 + totalCues) % totalCues] ?? null)
         : null;
     const prevInQuote =
-      state.currentCueIndex > 0 && prevCue
-        ? prevCue.kind === "word"
-          ? prevCue.word.inQuote
-          : prevCue.inQuote
-        : false;
+      state.currentCueIndex > 0 && prevCue ? isCueInQuote(prevCue) : false;
 
     const kineticActive = state.settings.motionMode === "kinetic" && cueProgress !== null;
     const cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
@@ -540,6 +561,10 @@ function mountApp(root: HTMLElement): void {
 
     wpmRange.value = String(state.settings.wpm);
     wpmReadout.textContent = `${state.settings.wpm} wpm`;
+
+    for (const radio of unitInputs) {
+      radio.checked = radio.value === state.settings.unitMode;
+    }
 
     for (const radio of cadenceInputs) {
       radio.checked = radio.value === state.settings.cadenceMode;
@@ -633,7 +658,11 @@ function mountApp(root: HTMLElement): void {
 
   function dispatch(event: AppEvent): void {
     const prevPlaybackKind = state.playback.kind;
+    const prevSettings = state.settings;
     state = reduceAppState(state, event);
+    if (state.settings !== prevSettings) {
+      saveStoredSettings(state.settings);
+    }
     if (event.type === "STEP" || event.type === "SEEK" || event.type === "SET_SCRIPT") {
       cueStartedAt = performance.now();
     }
@@ -706,6 +735,17 @@ function mountApp(root: HTMLElement): void {
   wpmRange.addEventListener("input", () => {
     dispatch({ type: "UPDATE_SETTINGS", patch: { wpm: Number(wpmRange.value) } });
   });
+
+  for (const radio of unitInputs) {
+    radio.addEventListener("change", () => {
+      if (radio.checked && (radio.value === "word" || radio.value === "phrase")) {
+        dispatch({
+          type: "UPDATE_SETTINGS",
+          patch: { unitMode: radio.value as UnitMode },
+        });
+      }
+    });
+  }
 
   for (const radio of cadenceInputs) {
     radio.addEventListener("change", () => {
@@ -804,6 +844,7 @@ function mountApp(root: HTMLElement): void {
     }
     try {
       const loaded = await loadCustomFontFile(file);
+      customFontBuffer = loaded.buffer;
       state = reduceAppState(state, {
         type: "UPDATE_SETTINGS",
         patch: {
@@ -812,6 +853,7 @@ function mountApp(root: HTMLElement): void {
           customFontLabel: loaded.label,
         },
       });
+      saveStoredSettings(state.settings);
       populateFontSelect();
       render();
     } catch (err) {
@@ -853,9 +895,27 @@ function mountApp(root: HTMLElement): void {
     dispatch({ type: "EXPORT_START", format, totalCues: cues.length });
 
     try {
-      const result = await runExport(format, cues, size, settings, (completedCues) => {
-        dispatch({ type: "EXPORT_PROGRESS", completedCues });
-      });
+      let fontPayload: FontPayload | null = null;
+      if (settings.fontId === "sample") {
+        const buf = sampleFontBuffer ?? (await ensureSampleFontLoaded());
+        if (buf) {
+          sampleFontBuffer = buf;
+          fontPayload = { family: "Text2VidSample", buffer: buf };
+        }
+      } else if (settings.fontId === "custom" && settings.customFontFamily && customFontBuffer) {
+        fontPayload = { family: settings.customFontFamily, buffer: customFontBuffer };
+      }
+
+      const result = await runExport(
+        format,
+        cues,
+        size,
+        settings,
+        (completedCues) => {
+          dispatch({ type: "EXPORT_PROGRESS", completedCues });
+        },
+        fontPayload,
+      );
       activeBlobUrl = result.blobUrl;
       dispatch({
         type: "EXPORT_DONE",
@@ -891,6 +951,11 @@ function mountApp(root: HTMLElement): void {
 
   populateFontSelect();
   render();
+
+  void ensureSampleFontLoaded().then((buffer) => {
+    sampleFontBuffer = buffer;
+    render();
+  });
 
   void document.fonts.ready.then(() => {
     render();

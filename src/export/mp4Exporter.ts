@@ -1,8 +1,9 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import { computeCuePose, SETTLED_POSE } from "../domain/motion.ts";
 import { computeCueDurationMs } from "../domain/tokenizer.ts";
-import type { CanvasSize, RenderSettings, TokenCue } from "../domain/types.ts";
+import { isCueInQuote, type CanvasSize, type RenderSettings, type TokenCue } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
+import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
 
 const MP4_STREAM_FPS = 30;
 
@@ -47,7 +48,7 @@ async function selectSupportedCodec(
   return null;
 }
 
-function nextAnimationTick(): Promise<void> {
+function yieldTurn(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
@@ -58,6 +59,7 @@ export async function exportMp4Blob(
   size: CanvasSize,
   settings: RenderSettings,
   onProgress: (completedCues: number) => void,
+  createCanvas: CanvasFactory = defaultDomCanvasFactory,
 ): Promise<Blob> {
   const evenWidth = size.width % 2 === 0 ? size.width : size.width - 1;
   const evenHeight = size.height % 2 === 0 ? size.height : size.height - 1;
@@ -69,13 +71,8 @@ export async function exportMp4Blob(
     );
   }
 
-  const canvas = document.createElement("canvas");
-  canvas.width = evenWidth;
-  canvas.height = evenHeight;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new Error("Could not acquire 2D canvas context for MP4 export.");
-  }
+  const canvas = createCanvas(evenWidth, evenHeight);
+  const ctx = acquireContext2D(canvas, false);
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -143,9 +140,9 @@ export async function exportMp4Blob(
         frameIndex += 1;
       }
 
-      prevInQuote = cue.kind === "word" ? cue.word.inQuote : cue.inQuote;
+      prevInQuote = isCueInQuote(cue);
       onProgress(i + 1);
-      await nextAnimationTick();
+      await yieldTurn();
     }
 
     await encoder.flush();

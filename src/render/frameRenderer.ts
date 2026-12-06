@@ -1,5 +1,6 @@
 import { SETTLED_POSE, type CuePose } from "../domain/motion.ts";
 import {
+  isCueInQuote,
   resolveCanvasTheme,
   resolveFontFamily,
   type CanvasSize,
@@ -7,6 +8,8 @@ import {
   type TokenCue,
   type WordMeta,
 } from "../domain/types.ts";
+
+export type RenderContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 interface FittedWordLayout {
   readonly fontSize: number;
@@ -18,18 +21,28 @@ interface FittedWordLayout {
   readonly focal: string;
   readonly coreAfter: string;
   readonly trailingPunct: string;
+  readonly isBold: boolean;
 }
 
 function buildFontString(
+  bold: boolean,
   italic: boolean,
   fontSize: number,
   fontFamily: string,
 ): string {
-  return `${italic ? "italic " : ""}${fontSize}px ${fontFamily}`;
+  const parts: string[] = [];
+  if (italic) {
+    parts.push("italic");
+  }
+  if (bold) {
+    parts.push("700");
+  }
+  parts.push(`${fontSize}px`, fontFamily);
+  return parts.join(" ");
 }
 
 function fitWordLayout(
-  ctx: CanvasRenderingContext2D,
+  ctx: RenderContext2D,
   word: WordMeta,
   settings: RenderSettings,
   size: CanvasSize,
@@ -42,7 +55,12 @@ function fitWordLayout(
     Math.min(144, Math.round(Math.min(size.height * 0.42, size.width * 0.14))),
   );
   const minSize = 14;
-  const italic = settings.editorialStyling && word.inParenthetical;
+
+  const isBold = word.emphasis === "bold" || word.emphasis === "bold-italic";
+  const isItalic =
+    word.emphasis === "italic" ||
+    word.emphasis === "bold-italic" ||
+    (settings.editorialStyling && word.inParenthetical);
 
   const safeOrp = Math.min(Math.max(0, word.orpIndex), Math.max(0, word.text.length - 1));
   const coreOrp = Math.min(
@@ -60,10 +78,10 @@ function fitWordLayout(
   const coreAfter = settings.orpEnabled ? bodyText.slice(splitIndex + 1) : "";
 
   let fontSize = initialSize;
-  let fontString = buildFontString(italic, fontSize, fontFamily);
+  let fontString = buildFontString(isBold, isItalic, fontSize, fontFamily);
 
   while (fontSize > minSize) {
-    fontString = buildFontString(italic, fontSize, fontFamily);
+    fontString = buildFontString(isBold, isItalic, fontSize, fontFamily);
     ctx.font = fontString;
 
     const totalW =
@@ -79,7 +97,7 @@ function fitWordLayout(
     fontSize -= 2;
   }
 
-  fontString = buildFontString(italic, fontSize, fontFamily);
+  fontString = buildFontString(isBold, isItalic, fontSize, fontFamily);
   ctx.font = fontString;
 
   const leadW = ctx.measureText(leadingPunct).width;
@@ -100,6 +118,7 @@ function fitWordLayout(
       focal,
       coreAfter,
       trailingPunct,
+      isBold,
     };
   }
 
@@ -119,11 +138,101 @@ function fitWordLayout(
     focal,
     coreAfter,
     trailingPunct,
+    isBold,
   };
 }
 
+function wrapHeadingLines(
+  ctx: RenderContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length <= 1 || ctx.measureText(text).width <= maxWidth) {
+    return [text];
+  }
+
+  const lines: string[] = [];
+  let current = words[0]!;
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i]!;
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function renderHeading(
+  ctx: RenderContext2D,
+  text: string,
+  level: 1 | 2 | 3,
+  size: CanvasSize,
+  fontFamily: string,
+  foreground: string,
+  accent: string,
+  pose: CuePose,
+): void {
+  const paddingX = Math.max(28, Math.round(size.width * 0.08));
+  const maxWidth = Math.max(60, size.width - paddingX * 2);
+  const scaleFactor = level === 1 ? 0.34 : level === 2 ? 0.28 : 0.24;
+  let fontSize = Math.max(
+    20,
+    Math.min(96, Math.round(Math.min(size.height * scaleFactor, size.width * 0.11))),
+  );
+  const minSize = 14;
+  let lines: string[] = [text];
+
+  while (fontSize > minSize) {
+    ctx.font = buildFontString(true, false, fontSize, fontFamily);
+    lines = wrapHeadingLines(ctx, text, maxWidth);
+    const totalHeight = lines.length * fontSize * 1.2;
+    const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    if (lines.length <= 2 && totalHeight <= size.height * 0.72 && widest <= maxWidth) {
+      break;
+    }
+    fontSize -= 2;
+  }
+
+  ctx.font = buildFontString(true, false, fontSize, fontFamily);
+  lines = wrapHeadingLines(ctx, text, maxWidth);
+
+  const lineHeight = fontSize * 1.22;
+  const blockHeight = lines.length * lineHeight;
+  const baseCenterY = size.height / 2 + fontSize * pose.translateYRatio;
+
+  ctx.translate(size.width / 2, baseCenterY);
+  ctx.scale(pose.scale, pose.scale);
+  ctx.translate(-size.width / 2, -baseCenterY);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = foreground;
+  ctx.globalAlpha = pose.opacity;
+
+  const startY = baseCenterY - blockHeight / 2 + lineHeight / 2;
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i]!, size.width / 2, startY + i * lineHeight);
+  }
+
+  // Accent underline beneath H1 or accent bar above H2/H3.
+  const ruleWidth = Math.min(maxWidth * 0.5, Math.max(36, Math.round(size.width * 0.12)));
+  const ruleHeight = Math.max(2, Math.round(size.height / 75));
+  const ruleY =
+    level === 1
+      ? startY + (lines.length - 1) * lineHeight + fontSize * 0.72
+      : startY - fontSize * 0.78;
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = pose.opacity * 0.85;
+  ctx.fillRect((size.width - ruleWidth) / 2, ruleY, ruleWidth, ruleHeight);
+}
+
 function drawQuoteBar(
-  ctx: CanvasRenderingContext2D,
+  ctx: RenderContext2D,
   size: CanvasSize,
   accentColor: string,
   scaleY: number,
@@ -145,7 +254,7 @@ function drawQuoteBar(
 }
 
 function drawProgressBar(
-  ctx: CanvasRenderingContext2D,
+  ctx: RenderContext2D,
   size: CanvasSize,
   accentColor: string,
   progressRatio: number,
@@ -163,7 +272,7 @@ function drawProgressBar(
 }
 
 export function renderCueFrame(
-  ctx: CanvasRenderingContext2D,
+  ctx: RenderContext2D,
   cue: TokenCue | null,
   size: CanvasSize,
   settings: RenderSettings,
@@ -177,9 +286,7 @@ export function renderCueFrame(
   ctx.fillStyle = theme.background;
   ctx.fillRect(0, 0, size.width, size.height);
 
-  if (settings.editorialStyling && cue && cue.kind === "word" && cue.word.inQuote) {
-    drawQuoteBar(ctx, size, theme.accent, pose.quoteBarScaleY);
-  } else if (settings.editorialStyling && cue && cue.kind === "pause" && cue.inQuote) {
+  if (settings.editorialStyling && isCueInQuote(cue)) {
     drawQuoteBar(ctx, size, theme.accent, pose.quoteBarScaleY);
   }
 
@@ -188,6 +295,21 @@ export function renderCueFrame(
   }
 
   if (!cue || cue.kind === "pause") {
+    ctx.restore();
+    return;
+  }
+
+  if (cue.kind === "heading") {
+    renderHeading(
+      ctx,
+      cue.text,
+      cue.level,
+      size,
+      fontFamily,
+      theme.foreground,
+      theme.accent,
+      pose,
+    );
     ctx.restore();
     return;
   }
@@ -222,6 +344,8 @@ export function renderCueFrame(
     pose.opacity * (settings.editorialStyling && cue.word.inParenthetical ? 0.82 : 1);
   const punctAlpha = 0.52 * wordAlpha * pose.punctOpacityFactor;
   const punctShift = layout.fontSize * pose.punctOffsetRatio;
+  const coreColor =
+    layout.isBold && !settings.orpEnabled ? theme.accent : theme.foreground;
 
   let cursorX = layout.xStart;
 
@@ -233,7 +357,7 @@ export function renderCueFrame(
   }
 
   if (layout.coreBefore.length > 0) {
-    ctx.fillStyle = theme.foreground;
+    ctx.fillStyle = coreColor;
     ctx.globalAlpha = wordAlpha;
     ctx.fillText(layout.coreBefore, cursorX, centerY);
     cursorX += ctx.measureText(layout.coreBefore).width;
@@ -247,7 +371,7 @@ export function renderCueFrame(
   }
 
   if (layout.coreAfter.length > 0) {
-    ctx.fillStyle = theme.foreground;
+    ctx.fillStyle = coreColor;
     ctx.globalAlpha = wordAlpha;
     ctx.fillText(layout.coreAfter, cursorX, centerY);
     cursorX += ctx.measureText(layout.coreAfter).width;

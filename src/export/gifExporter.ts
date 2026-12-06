@@ -1,10 +1,11 @@
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import { computeCuePose, SETTLED_POSE } from "../domain/motion.ts";
 import { computeCueDurationMs } from "../domain/tokenizer.ts";
-import type { CanvasSize, RenderSettings, TokenCue } from "../domain/types.ts";
+import { isCueInQuote, type CanvasSize, type RenderSettings, type TokenCue } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
+import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
 
-function nextAnimationTick(): Promise<void> {
+function yieldTurn(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
@@ -15,18 +16,16 @@ function buildGifSlices(
   durationMs: number,
   kineticEnabled: boolean,
 ): readonly { progress: number; delayMs: number }[] {
-  // Keep GIF timing >= 20ms per slice so browsers respect frame delays without inflating file size.
   if (!kineticEnabled || cue.kind === "pause" || durationMs < 150) {
     return [{ progress: 0.5, delayMs: Math.max(20, durationMs) }];
   }
 
-  const slices = [
+  return [
     { progress: 0.08, delayMs: 30 },
     { progress: 0.2, delayMs: 30 },
     { progress: 0.34, delayMs: 30 },
     { progress: 0.65, delayMs: Math.max(40, durationMs - 90) },
   ];
-  return slices;
 }
 
 export async function exportGifBlob(
@@ -34,15 +33,10 @@ export async function exportGifBlob(
   size: CanvasSize,
   settings: RenderSettings,
   onProgress: (completedCues: number) => void,
+  createCanvas: CanvasFactory = defaultDomCanvasFactory,
 ): Promise<Blob> {
-  const canvas = document.createElement("canvas");
-  canvas.width = size.width;
-  canvas.height = size.height;
-
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) {
-    throw new Error("Could not acquire 2D canvas context for GIF export.");
-  }
+  const canvas = createCanvas(size.width, size.height);
+  const ctx = acquireContext2D(canvas, true);
 
   const encoder = GIFEncoder();
   const kineticEnabled = settings.motionMode === "kinetic";
@@ -72,9 +66,9 @@ export async function exportGifBlob(
       });
     }
 
-    prevInQuote = cue.kind === "word" ? cue.word.inQuote : cue.inQuote;
+    prevInQuote = isCueInQuote(cue);
     onProgress(i + 1);
-    await nextAnimationTick();
+    await yieldTurn();
   }
 
   encoder.finish();
