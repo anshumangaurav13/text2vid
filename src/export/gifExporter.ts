@@ -1,7 +1,9 @@
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import { computeCuePose, hasExitSwoop, SETTLED_POSE } from "../domain/motion.ts";
+import { buildStreamTimeline } from "../domain/streamTimeline.ts";
 import { computeCueDurationMs } from "../domain/tokenizer.ts";
 import {
+  isContinuousStreamMotion,
   isCueInQuote,
   type CanvasSize,
   type MotionMode,
@@ -9,7 +11,10 @@ import {
   type TokenCue,
 } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
+import { renderStreamFrame } from "../render/streamRenderer.ts";
 import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
+
+const STREAM_GIF_FPS = 20;
 
 function yieldTurn(): Promise<void> {
   return new Promise((resolve) => {
@@ -56,6 +61,39 @@ export async function exportGifBlob(
   const ctx = acquireContext2D(canvas, true);
 
   const encoder = GIFEncoder();
+
+  if (isContinuousStreamMotion(settings.motionMode)) {
+    const timeline = buildStreamTimeline(cues, settings.wpm);
+    const delayMs = Math.round(1000 / STREAM_GIF_FPS);
+    const totalFrames = Math.max(1, Math.round((timeline.totalDurationMs / 1000) * STREAM_GIF_FPS));
+
+    for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+      const globalTimeMs = (frameIdx + 0.5) * delayMs;
+      renderStreamFrame(ctx, timeline, globalTimeMs, size, settings);
+
+      const { data } = ctx.getImageData(0, 0, size.width, size.height);
+      const palette = quantize(data, 64);
+      const indexed = applyPalette(data, palette);
+      encoder.writeFrame(indexed, size.width, size.height, {
+        palette,
+        delay: delayMs,
+        repeat: 0,
+      });
+
+      if (frameIdx % 4 === 0 || frameIdx === totalFrames - 1) {
+        const mappedCues = Math.min(
+          cues.length,
+          Math.max(1, Math.round(((frameIdx + 1) / totalFrames) * cues.length)),
+        );
+        onProgress(mappedCues);
+        await yieldTurn();
+      }
+    }
+
+    encoder.finish();
+    return new Blob([encoder.bytesView()], { type: "image/gif" });
+  }
+
   const isAnimated = settings.motionMode !== "instant";
   let prevInQuote = false;
 

@@ -1,8 +1,16 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import { computeCuePose, SETTLED_POSE } from "../domain/motion.ts";
+import { buildStreamTimeline } from "../domain/streamTimeline.ts";
 import { computeCueDurationMs } from "../domain/tokenizer.ts";
-import { isCueInQuote, type CanvasSize, type RenderSettings, type TokenCue } from "../domain/types.ts";
+import {
+  isContinuousStreamMotion,
+  isCueInQuote,
+  type CanvasSize,
+  type RenderSettings,
+  type TokenCue,
+} from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
+import { renderStreamFrame } from "../render/streamRenderer.ts";
 import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
 
 const MP4_STREAM_FPS = 30;
@@ -99,56 +107,91 @@ export async function exportMp4Blob(
   encoder.configure(config);
 
   const frameDurationUs = Math.round(1_000_000 / MP4_STREAM_FPS);
-  const isAnimated = settings.motionMode !== "instant";
-  let frameIndex = 0;
-  let prevInQuote = false;
+  const renderSize = { width: evenWidth, height: evenHeight };
 
   try {
-    for (let i = 0; i < cues.length; i++) {
-      if (encoderError) {
-        throw encoderError;
-      }
+    if (isContinuousStreamMotion(settings.motionMode)) {
+      const timeline = buildStreamTimeline(cues, settings.wpm);
+      const totalFrames = Math.max(1, Math.round((timeline.totalDurationMs / 1000) * MP4_STREAM_FPS));
+      const frameStepMs = 1000 / MP4_STREAM_FPS;
 
-      const cue = cues[i]!;
-      const durationMs = computeCueDurationMs(cue, settings.wpm);
-      const repeatFrames = Math.max(1, Math.round((durationMs / 1000) * MP4_STREAM_FPS));
-      const renderSize = { width: evenWidth, height: evenHeight };
-
-      if (!isAnimated) {
-        const progressRatio = cues.length > 0 ? (i + 1) / cues.length : 1;
-        renderCueFrame(ctx, cue, renderSize, settings, progressRatio, SETTLED_POSE);
-      }
-
-      for (let repeat = 0; repeat < repeatFrames; repeat++) {
-        if (isAnimated) {
-          const cueProgress = (repeat + 0.5) / repeatFrames;
-          const progressRatio = cues.length > 0 ? (i + cueProgress) / cues.length : 1;
-          const pose = computeCuePose(
-            cue,
-            cueProgress,
-            durationMs,
-            settings.motionMode,
-            prevInQuote,
-          );
-          renderCueFrame(ctx, cue, renderSize, settings, progressRatio, pose);
+      for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+        if (encoderError) {
+          throw encoderError;
         }
+        const globalTimeMs = (frameIdx + 0.5) * frameStepMs;
+        renderStreamFrame(ctx, timeline, globalTimeMs, renderSize, settings);
 
-        const timestampUs = frameIndex * frameDurationUs;
+        const timestampUs = frameIdx * frameDurationUs;
         const frame = new VideoFrame(canvas, {
           timestamp: timestampUs,
           duration: frameDurationUs,
         });
         try {
-          encoder.encode(frame, { keyFrame: frameIndex % (MP4_STREAM_FPS * 2) === 0 });
+          encoder.encode(frame, { keyFrame: frameIdx % (MP4_STREAM_FPS * 2) === 0 });
         } finally {
           frame.close();
         }
-        frameIndex += 1;
-      }
 
-      prevInQuote = isCueInQuote(cue);
-      onProgress(i + 1);
-      await yieldTurn();
+        if (frameIdx % 6 === 0 || frameIdx === totalFrames - 1) {
+          const mappedCues = Math.min(
+            cues.length,
+            Math.max(1, Math.round(((frameIdx + 1) / totalFrames) * cues.length)),
+          );
+          onProgress(mappedCues);
+          await yieldTurn();
+        }
+      }
+    } else {
+      const isAnimated = settings.motionMode !== "instant";
+      let frameIndex = 0;
+      let prevInQuote = false;
+
+      for (let i = 0; i < cues.length; i++) {
+        if (encoderError) {
+          throw encoderError;
+        }
+
+        const cue = cues[i]!;
+        const durationMs = computeCueDurationMs(cue, settings.wpm);
+        const repeatFrames = Math.max(1, Math.round((durationMs / 1000) * MP4_STREAM_FPS));
+
+        if (!isAnimated) {
+          const progressRatio = cues.length > 0 ? (i + 1) / cues.length : 1;
+          renderCueFrame(ctx, cue, renderSize, settings, progressRatio, SETTLED_POSE);
+        }
+
+        for (let repeat = 0; repeat < repeatFrames; repeat++) {
+          if (isAnimated) {
+            const cueProgress = (repeat + 0.5) / repeatFrames;
+            const progressRatio = cues.length > 0 ? (i + cueProgress) / cues.length : 1;
+            const pose = computeCuePose(
+              cue,
+              cueProgress,
+              durationMs,
+              settings.motionMode,
+              prevInQuote,
+            );
+            renderCueFrame(ctx, cue, renderSize, settings, progressRatio, pose);
+          }
+
+          const timestampUs = frameIndex * frameDurationUs;
+          const frame = new VideoFrame(canvas, {
+            timestamp: timestampUs,
+            duration: frameDurationUs,
+          });
+          try {
+            encoder.encode(frame, { keyFrame: frameIndex % (MP4_STREAM_FPS * 2) === 0 });
+          } finally {
+            frame.close();
+          }
+          frameIndex += 1;
+        }
+
+        prevInQuote = isCueInQuote(cue);
+        onProgress(i + 1);
+        await yieldTurn();
+      }
     }
 
     await encoder.flush();

@@ -1,5 +1,6 @@
 import "./styles/app.css";
 import { clamp01, computeCuePose, SETTLED_POSE } from "./domain/motion.ts";
+import { buildStreamTimeline, type StreamTimeline } from "./domain/streamTimeline.ts";
 import {
   createInitialState,
   DEFAULT_SAMPLE_TEXT,
@@ -19,6 +20,7 @@ import {
 } from "./domain/tokenizer.ts";
 import {
   BUILTIN_FONTS,
+  isContinuousStreamMotion,
   isCueInQuote,
   MOTION_PRESETS,
   resolveCanvasSize,
@@ -53,6 +55,8 @@ const CADENCE_SLIDERS: readonly CadenceSliderSpec[] = [
 ];
 import { isWebCodecsAvailable, runExport, type FontPayload } from "./export/exportService.ts";
 import { renderCueFrame } from "./render/frameRenderer.ts";
+import { renderStreamFrame } from "./render/streamRenderer.ts";
+import { attachSmoothDisclosure } from "./ui/disclosure.ts";
 import { ensureSampleFontLoaded, loadCustomFontFile } from "./ui/fontLoader.ts";
 import { loadStoredSettings, saveStoredSettings } from "./ui/storage.ts";
 
@@ -95,6 +99,8 @@ function mountApp(root: HTMLElement): void {
   let sampleFontBuffer: ArrayBuffer | null = null;
   let rafId: number | null = null;
   let cueStartedAt = 0;
+  let cachedTimelineKey = "";
+  let cachedTimeline: StreamTimeline = buildStreamTimeline(state.cues, state.settings.wpm);
 
   root.innerHTML = `
     <div class="shell">
@@ -459,6 +465,15 @@ function mountApp(root: HTMLElement): void {
     }
   }
 
+  function getStreamTimeline(): StreamTimeline {
+    const key = `${state.cues.length}:${state.settings.wpm}:${state.script}:${state.settings.cadenceMode}:${state.settings.unitMode}:${JSON.stringify(state.settings.cadenceConfig)}`;
+    if (key !== cachedTimelineKey) {
+      cachedTimeline = buildStreamTimeline(state.cues, state.settings.wpm);
+      cachedTimelineKey = key;
+    }
+    return cachedTimeline;
+  }
+
   function renderCanvasAt(cueProgress: number | null): void {
     const size = resolveCanvasSize(state.settings.sizePreset);
     if (canvas.width !== size.width || canvas.height !== size.height) {
@@ -468,6 +483,16 @@ function mountApp(root: HTMLElement): void {
 
     const totalCues = state.cues.length;
     const currentCue = totalCues > 0 ? (state.cues[state.currentCueIndex] ?? null) : null;
+    const cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
+
+    if (isContinuousStreamMotion(state.settings.motionMode)) {
+      const timeline = getStreamTimeline();
+      const cueStartMs = timeline.cueStartTimesMs[state.currentCueIndex] ?? 0;
+      const offsetMs = (cueProgress !== null ? cueProgress : 0.5) * cueDurationMs;
+      renderStreamFrame(ctx, timeline, cueStartMs + offsetMs, size, state.settings);
+      return;
+    }
+
     const prevCue =
       totalCues > 1
         ? (state.cues[(state.currentCueIndex - 1 + totalCues) % totalCues] ?? null)
@@ -476,7 +501,6 @@ function mountApp(root: HTMLElement): void {
       state.currentCueIndex > 0 && prevCue ? isCueInQuote(prevCue) : false;
 
     const isAnimated = state.settings.motionMode !== "instant" && cueProgress !== null;
-    const cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
     const pose = isAnimated
       ? computeCuePose(
           currentCue,
@@ -950,6 +974,7 @@ function mountApp(root: HTMLElement): void {
     }
   });
 
+  attachSmoothDisclosure(cadenceTuning);
   populateFontSelect();
   render();
 
