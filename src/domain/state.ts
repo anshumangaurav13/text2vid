@@ -94,7 +94,7 @@ export function createInitialState(
     cadenceMode: "natural",
     cadenceConfig: DEFAULT_CADENCE_CONFIG,
     unitMode: "word",
-    motionMode: preferReducedMotion ? "instant" : "kinetic",
+    motionMode: preferReducedMotion ? "instant" : "rise",
     sizePreset: "classic",
     themePreset: "ink",
     customColors: { background: "#FFFFFF", foreground: "#111111", accent: "#DC2626" },

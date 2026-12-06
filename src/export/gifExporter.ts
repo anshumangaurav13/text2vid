@@ -1,7 +1,13 @@
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
-import { computeCuePose, SETTLED_POSE } from "../domain/motion.ts";
+import { computeCuePose, hasExitSwoop, SETTLED_POSE } from "../domain/motion.ts";
 import { computeCueDurationMs } from "../domain/tokenizer.ts";
-import { isCueInQuote, type CanvasSize, type RenderSettings, type TokenCue } from "../domain/types.ts";
+import {
+  isCueInQuote,
+  type CanvasSize,
+  type MotionMode,
+  type RenderSettings,
+  type TokenCue,
+} from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
 import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
 
@@ -14,10 +20,21 @@ function yieldTurn(): Promise<void> {
 function buildGifSlices(
   cue: TokenCue,
   durationMs: number,
-  kineticEnabled: boolean,
+  motionMode: MotionMode,
 ): readonly { progress: number; delayMs: number }[] {
-  if (!kineticEnabled || cue.kind === "pause" || durationMs < 150) {
+  if (motionMode === "instant" || cue.kind === "pause" || durationMs < 150) {
     return [{ progress: 0.5, delayMs: Math.max(20, durationMs) }];
+  }
+
+  if (durationMs >= 210 && hasExitSwoop(motionMode)) {
+    return [
+      { progress: 0.08, delayMs: 30 },
+      { progress: 0.2, delayMs: 30 },
+      { progress: 0.34, delayMs: 30 },
+      { progress: 0.55, delayMs: Math.max(30, durationMs - 150) },
+      { progress: 0.85, delayMs: 30 },
+      { progress: 0.95, delayMs: 30 },
+    ];
   }
 
   return [
@@ -39,18 +56,18 @@ export async function exportGifBlob(
   const ctx = acquireContext2D(canvas, true);
 
   const encoder = GIFEncoder();
-  const kineticEnabled = settings.motionMode === "kinetic";
+  const isAnimated = settings.motionMode !== "instant";
   let prevInQuote = false;
 
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i]!;
     const durationMs = computeCueDurationMs(cue, settings.wpm);
-    const slices = buildGifSlices(cue, durationMs, kineticEnabled);
+    const slices = buildGifSlices(cue, durationMs, settings.motionMode);
 
     for (const slice of slices) {
       const progressRatio = cues.length > 0 ? (i + slice.progress) / cues.length : 1;
-      const pose = kineticEnabled
-        ? computeCuePose(cue, slice.progress, durationMs, true, prevInQuote)
+      const pose = isAnimated
+        ? computeCuePose(cue, slice.progress, durationMs, settings.motionMode, prevInQuote)
         : SETTLED_POSE;
 
       renderCueFrame(ctx, cue, size, settings, progressRatio, pose);

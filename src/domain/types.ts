@@ -3,7 +3,27 @@ export type ThemePresetId = "gallery" | "ink" | "paper" | "custom";
 export type FontId = "sample" | "sans" | "serif" | "mono" | "custom";
 export type ExportFormat = "gif" | "mp4";
 export type CadenceMode = "natural" | "uniform";
-export type MotionMode = "kinetic" | "instant";
+export type MotionMode =
+  | "rise"
+  | "glide-left"
+  | "flow-up"
+  | "pop"
+  | "arc"
+  | "instant";
+
+export interface MotionPresetOption {
+  readonly id: MotionMode;
+  readonly label: string;
+}
+
+export const MOTION_PRESETS: readonly MotionPresetOption[] = [
+  { id: "rise", label: "Settle up" },
+  { id: "glide-left", label: "Right → Left" },
+  { id: "flow-up", label: "Bottom → Top" },
+  { id: "pop", label: "Elastic pop" },
+  { id: "arc", label: "Arc swing" },
+  { id: "instant", label: "Instant" },
+];
 export type UnitMode = "word" | "phrase";
 export type TextEmphasis = "none" | "italic" | "bold" | "bold-italic";
 export type PauseReason = "clause" | "sentence" | "paragraph";

@@ -20,6 +20,7 @@ import {
 import {
   BUILTIN_FONTS,
   isCueInQuote,
+  MOTION_PRESETS,
   resolveCanvasSize,
   SIZE_PRESETS,
   THEME_PRESETS,
@@ -232,16 +233,9 @@ function mountApp(root: HTMLElement): void {
               </details>
 
               <div class="control-row">
-                <span class="control-label">Motion</span>
-                <div class="segmented" id="motion-group" role="radiogroup" aria-label="Motion style">
-                  <label class="segmented-option">
-                    <input type="radio" name="motion-mode" value="kinetic" />
-                    <span>Kinetic</span>
-                  </label>
-                  <label class="segmented-option">
-                    <input type="radio" name="motion-mode" value="instant" />
-                    <span>Instant</span>
-                  </label>
+                <label class="control-label" for="motion-select">Motion</label>
+                <div class="control-value">
+                  <select id="motion-select" class="select-input"></select>
                 </div>
               </div>
 
@@ -341,7 +335,7 @@ function mountApp(root: HTMLElement): void {
   const cadenceSlidersHost = root.querySelector<HTMLDivElement>("#cadence-sliders")!;
   const copyCadenceBtn = root.querySelector<HTMLButtonElement>("#copy-cadence-btn")!;
   const resetCadenceBtn = root.querySelector<HTMLButtonElement>("#reset-cadence-btn")!;
-  const motionInputs = root.querySelectorAll<HTMLInputElement>('input[name="motion-mode"]');
+  const motionSelect = root.querySelector<HTMLSelectElement>("#motion-select")!;
   const sizeSelect = root.querySelector<HTMLSelectElement>("#size-select")!;
   const shellEl = root.querySelector<HTMLDivElement>(".shell")!;
   const themeGroup = root.querySelector<HTMLDivElement>("#theme-group")!;
@@ -396,6 +390,13 @@ function mountApp(root: HTMLElement): void {
     row.append(label, valueWrap);
     cadenceSlidersHost.appendChild(row);
     cadenceControls.set(spec.key, { input, readout, spec });
+  }
+
+  for (const preset of MOTION_PRESETS) {
+    const opt = document.createElement("option");
+    opt.value = preset.id;
+    opt.textContent = preset.label;
+    motionSelect.appendChild(opt);
   }
 
   for (const preset of SIZE_PRESETS) {
@@ -474,10 +475,16 @@ function mountApp(root: HTMLElement): void {
     const prevInQuote =
       state.currentCueIndex > 0 && prevCue ? isCueInQuote(prevCue) : false;
 
-    const kineticActive = state.settings.motionMode === "kinetic" && cueProgress !== null;
+    const isAnimated = state.settings.motionMode !== "instant" && cueProgress !== null;
     const cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
-    const pose = kineticActive
-      ? computeCuePose(currentCue, cueProgress, cueDurationMs, true, prevInQuote)
+    const pose = isAnimated
+      ? computeCuePose(
+          currentCue,
+          cueProgress,
+          cueDurationMs,
+          state.settings.motionMode,
+          prevInQuote,
+        )
       : SETTLED_POSE;
 
     const progressFraction = cueProgress !== null ? cueProgress : 1;
@@ -570,9 +577,7 @@ function mountApp(root: HTMLElement): void {
       radio.checked = radio.value === state.settings.cadenceMode;
     }
 
-    for (const radio of motionInputs) {
-      radio.checked = radio.value === state.settings.motionMode;
-    }
+    motionSelect.value = state.settings.motionMode;
 
     cadenceTuning.hidden = state.settings.cadenceMode !== "natural";
     const baseMs = 60_000 / Math.max(1, state.settings.wpm);
@@ -758,16 +763,12 @@ function mountApp(root: HTMLElement): void {
     });
   }
 
-  for (const radio of motionInputs) {
-    radio.addEventListener("change", () => {
-      if (radio.checked && (radio.value === "kinetic" || radio.value === "instant")) {
-        dispatch({
-          type: "UPDATE_SETTINGS",
-          patch: { motionMode: radio.value as MotionMode },
-        });
-      }
+  motionSelect.addEventListener("change", () => {
+    dispatch({
+      type: "UPDATE_SETTINGS",
+      patch: { motionMode: motionSelect.value as MotionMode },
     });
-  }
+  });
 
   resetCadenceBtn.addEventListener("click", () => {
     dispatch({ type: "RESET_CADENCE_CONFIG" });

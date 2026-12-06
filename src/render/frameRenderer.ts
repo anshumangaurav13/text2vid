@@ -203,11 +203,12 @@ function renderHeading(
 
   const lineHeight = fontSize * 1.22;
   const blockHeight = lines.length * lineHeight;
-  const baseCenterY = size.height / 2 + fontSize * pose.translateYRatio;
+  const baseCenterX = size.width / 2 + size.width * pose.offsetXRatio;
+  const baseCenterY = size.height / 2 + size.height * pose.offsetYRatio;
 
-  ctx.translate(size.width / 2, baseCenterY);
-  ctx.scale(pose.scale, pose.scale);
-  ctx.translate(-size.width / 2, -baseCenterY);
+  ctx.translate(baseCenterX, baseCenterY);
+  ctx.scale(pose.scaleX, pose.scaleY);
+  ctx.translate(-baseCenterX, -baseCenterY);
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -216,7 +217,7 @@ function renderHeading(
 
   const startY = baseCenterY - blockHeight / 2 + lineHeight / 2;
   for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i]!, size.width / 2, startY + i * lineHeight);
+    ctx.fillText(lines[i]!, baseCenterX, startY + i * lineHeight);
   }
 
   // Accent underline beneath H1 or accent bar above H2/H3.
@@ -228,7 +229,7 @@ function renderHeading(
       : startY - fontSize * 0.78;
   ctx.fillStyle = accent;
   ctx.globalAlpha = pose.opacity * 0.85;
-  ctx.fillRect((size.width - ruleWidth) / 2, ruleY, ruleWidth, ruleHeight);
+  ctx.fillRect(baseCenterX - ruleWidth / 2, ruleY, ruleWidth, ruleHeight);
 }
 
 function drawQuoteBar(
@@ -335,9 +336,11 @@ export function renderCueFrame(
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
 
-  const centerY = size.height / 2 + layout.fontSize * pose.translateYRatio;
-  ctx.translate(layout.focalCenterX, centerY);
-  ctx.scale(pose.scale, pose.scale);
+  const offsetX = size.width * pose.offsetXRatio;
+  const centerY = size.height / 2 + size.height * pose.offsetYRatio;
+  const anchorX = layout.focalCenterX + offsetX;
+  ctx.translate(anchorX, centerY);
+  ctx.scale(pose.scaleX, pose.scaleY);
   ctx.translate(-layout.focalCenterX, -centerY);
 
   const wordAlpha =

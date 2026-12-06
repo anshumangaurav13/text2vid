@@ -1,6 +1,7 @@
 import {
   BUILTIN_FONTS,
   DEFAULT_CADENCE_CONFIG,
+  MOTION_PRESETS,
   SIZE_PRESETS,
   THEME_PRESETS,
   type CadenceConfig,
@@ -114,8 +115,14 @@ export function loadStoredSettings(): Partial<RenderSettings> | undefined {
     if (parsed.unitMode === "word" || parsed.unitMode === "phrase") {
       out.unitMode = parsed.unitMode;
     }
-    if (parsed.motionMode === "kinetic" || parsed.motionMode === "instant") {
-      out.motionMode = parsed.motionMode;
+    const validMotions = new Set<MotionMode>(MOTION_PRESETS.map((m) => m.id));
+    if (parsed.motionMode === "kinetic") {
+      out.motionMode = "rise";
+    } else if (
+      typeof parsed.motionMode === "string" &&
+      validMotions.has(parsed.motionMode as MotionMode)
+    ) {
+      out.motionMode = parsed.motionMode as MotionMode;
     }
     if (typeof parsed.sizePreset === "string" && validSizes.has(parsed.sizePreset as SizePresetId)) {
       out.sizePreset = parsed.sizePreset as SizePresetId;

@@ -99,7 +99,7 @@ export async function exportMp4Blob(
   encoder.configure(config);
 
   const frameDurationUs = Math.round(1_000_000 / MP4_STREAM_FPS);
-  const kineticEnabled = settings.motionMode === "kinetic";
+  const isAnimated = settings.motionMode !== "instant";
   let frameIndex = 0;
   let prevInQuote = false;
 
@@ -114,16 +114,22 @@ export async function exportMp4Blob(
       const repeatFrames = Math.max(1, Math.round((durationMs / 1000) * MP4_STREAM_FPS));
       const renderSize = { width: evenWidth, height: evenHeight };
 
-      if (!kineticEnabled) {
+      if (!isAnimated) {
         const progressRatio = cues.length > 0 ? (i + 1) / cues.length : 1;
         renderCueFrame(ctx, cue, renderSize, settings, progressRatio, SETTLED_POSE);
       }
 
       for (let repeat = 0; repeat < repeatFrames; repeat++) {
-        if (kineticEnabled) {
+        if (isAnimated) {
           const cueProgress = (repeat + 0.5) / repeatFrames;
           const progressRatio = cues.length > 0 ? (i + cueProgress) / cues.length : 1;
-          const pose = computeCuePose(cue, cueProgress, durationMs, true, prevInQuote);
+          const pose = computeCuePose(
+            cue,
+            cueProgress,
+            durationMs,
+            settings.motionMode,
+            prevInQuote,
+          );
           renderCueFrame(ctx, cue, renderSize, settings, progressRatio, pose);
         }
 
