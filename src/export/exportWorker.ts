@@ -3,21 +3,24 @@ import { offscreenCanvasFactory } from "./canvasFactory.ts";
 import { exportGifBlob } from "./gifExporter.ts";
 import { exportMp4Blob } from "./mp4Exporter.ts";
 
-export interface WorkerExportRequest {
-  readonly format: ExportFormat;
-  readonly cues: readonly TokenCue[];
-  readonly size: CanvasSize;
-  readonly settings: RenderSettings;
-  readonly fontBytes?: { readonly family: string; readonly buffer: ArrayBuffer } | null;
-}
+export type WorkerIncomingMessage =
+  | {
+      readonly type: "start";
+      readonly format: ExportFormat;
+      readonly cues: readonly TokenCue[];
+      readonly size: CanvasSize;
+      readonly settings: RenderSettings;
+      readonly fontBytes?: { readonly family: string; readonly buffer: ArrayBuffer } | null;
+    }
+  | { readonly type: "cancel" };
 
 export type WorkerExportResponse =
   | { readonly type: "progress"; readonly completedCues: number }
   | { readonly type: "done"; readonly buffer: ArrayBuffer; readonly mimeType: string }
-  | { readonly type: "error"; readonly message: string };
+  | { readonly type: "error"; readonly message: string; readonly cancelled?: boolean };
 
 async function ensureWorkerFont(
-  fontBytes: WorkerExportRequest["fontBytes"],
+  fontBytes: Extract<WorkerIncomingMessage, { type: "start" }>["fontBytes"],
 ): Promise<void> {
   if (!fontBytes || typeof FontFace === "undefined") {
     return;
@@ -35,8 +38,19 @@ async function ensureWorkerFont(
   workerSelf.fonts.add(face);
 }
 
-self.onmessage = async (event: MessageEvent<WorkerExportRequest>) => {
-  const { format, cues, size, settings, fontBytes } = event.data;
+let activeController: AbortController | null = null;
+
+self.onmessage = async (event: MessageEvent<WorkerIncomingMessage>) => {
+  const message = event.data;
+
+  if (message.type === "cancel") {
+    activeController?.abort();
+    return;
+  }
+
+  const { format, cues, size, settings, fontBytes } = message;
+  const controller = new AbortController();
+  activeController = controller;
 
   try {
     await ensureWorkerFont(fontBytes);
@@ -48,8 +62,22 @@ self.onmessage = async (event: MessageEvent<WorkerExportRequest>) => {
 
     const blob =
       format === "gif"
-        ? await exportGifBlob(cues, size, settings, onProgress, offscreenCanvasFactory)
-        : await exportMp4Blob(cues, size, settings, onProgress, offscreenCanvasFactory);
+        ? await exportGifBlob(
+            cues,
+            size,
+            settings,
+            onProgress,
+            offscreenCanvasFactory,
+            controller.signal,
+          )
+        : await exportMp4Blob(
+            cues,
+            size,
+            settings,
+            onProgress,
+            offscreenCanvasFactory,
+            controller.signal,
+          );
 
     const buffer = await blob.arrayBuffer();
     const msg: WorkerExportResponse = {
@@ -62,10 +90,16 @@ self.onmessage = async (event: MessageEvent<WorkerExportRequest>) => {
     };
     workerScope.postMessage(msg, [buffer]);
   } catch (err) {
+    const cancelled = err instanceof DOMException && err.name === "AbortError";
     const msg: WorkerExportResponse = {
       type: "error",
       message: err instanceof Error ? err.message : "Worker export failed.",
+      cancelled,
     };
     self.postMessage(msg);
+  } finally {
+    if (activeController === controller) {
+      activeController = null;
+    }
   }
 };

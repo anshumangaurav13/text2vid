@@ -55,7 +55,11 @@ const CADENCE_SLIDERS: readonly CadenceSliderSpec[] = [
 ];
 import { isWebCodecsAvailable, runExport, type FontPayload } from "./export/exportService.ts";
 import { renderCueFrame } from "./render/frameRenderer.ts";
-import { renderStreamFrame } from "./render/streamRenderer.ts";
+import {
+  prepareStreamLayout,
+  renderPreparedStreamFrame,
+  type PreparedStreamLayout,
+} from "./render/streamRenderer.ts";
 import { attachSmoothDisclosure } from "./ui/disclosure.ts";
 import { ensureSampleFontLoaded, loadCustomFontFile } from "./ui/fontLoader.ts";
 import { loadStoredSettings, saveStoredSettings } from "./ui/storage.ts";
@@ -95,12 +99,15 @@ function mountApp(root: HTMLElement): void {
     storedSettings,
   );
   let activeBlobUrl: string | null = null;
+  let activeExportAbort: AbortController | null = null;
   let customFontBuffer: ArrayBuffer | null = null;
   let sampleFontBuffer: ArrayBuffer | null = null;
   let rafId: number | null = null;
   let cueStartedAt = 0;
   let cachedTimelineKey = "";
   let cachedTimeline: StreamTimeline = buildStreamTimeline(state.cues, state.settings.wpm);
+  let cachedLayoutKey = "";
+  let cachedStreamLayout: PreparedStreamLayout | null = null;
 
   root.innerHTML = `
     <div class="shell">
@@ -153,6 +160,7 @@ function mountApp(root: HTMLElement): void {
 
           <div class="status-bar" id="status-bar" hidden>
             <span id="status-message"></span>
+            <button type="button" class="link-btn" id="status-cancel" hidden>Cancel</button>
             <a class="status-link" id="status-download" hidden>Download</a>
           </div>
         </section>
@@ -329,6 +337,7 @@ function mountApp(root: HTMLElement): void {
   const frameReadout = root.querySelector<HTMLSpanElement>("#frame-readout")!;
   const statusBar = root.querySelector<HTMLDivElement>("#status-bar")!;
   const statusMessage = root.querySelector<HTMLSpanElement>("#status-message")!;
+  const statusCancel = root.querySelector<HTMLButtonElement>("#status-cancel")!;
   const statusDownload = root.querySelector<HTMLAnchorElement>("#status-download")!;
   const scriptStats = root.querySelector<HTMLSpanElement>("#script-stats")!;
   const sampleSelect = root.querySelector<HTMLSelectElement>("#sample-select")!;
@@ -474,6 +483,19 @@ function mountApp(root: HTMLElement): void {
     return cachedTimeline;
   }
 
+  function getPreparedStreamLayout(size: { width: number; height: number }): {
+    timeline: StreamTimeline;
+    layout: PreparedStreamLayout;
+  } {
+    const timeline = getStreamTimeline();
+    const layoutKey = `${cachedTimelineKey}:${size.width}x${size.height}:${state.settings.motionMode}:${state.settings.fontId}:${state.settings.customFontFamily ?? ""}:${state.settings.editorialStyling}`;
+    if (!cachedStreamLayout || layoutKey !== cachedLayoutKey) {
+      cachedStreamLayout = prepareStreamLayout(ctx, timeline, size, state.settings);
+      cachedLayoutKey = layoutKey;
+    }
+    return { timeline, layout: cachedStreamLayout };
+  }
+
   function renderCanvasAt(cueProgress: number | null): void {
     const size = resolveCanvasSize(state.settings.sizePreset);
     if (canvas.width !== size.width || canvas.height !== size.height) {
@@ -486,10 +508,10 @@ function mountApp(root: HTMLElement): void {
     const cueDurationMs = currentCue ? computeCueDurationMs(currentCue, state.settings.wpm) : 250;
 
     if (isContinuousStreamMotion(state.settings.motionMode)) {
-      const timeline = getStreamTimeline();
+      const { timeline, layout } = getPreparedStreamLayout(size);
       const cueStartMs = timeline.cueStartTimesMs[state.currentCueIndex] ?? 0;
       const offsetMs = (cueProgress !== null ? cueProgress : 0.5) * cueDurationMs;
-      renderStreamFrame(ctx, timeline, cueStartMs + offsetMs, size, state.settings);
+      renderPreparedStreamFrame(ctx, layout, cueStartMs + offsetMs, size, state.settings);
       return;
     }
 
@@ -646,6 +668,7 @@ function mountApp(root: HTMLElement): void {
       statusBar.removeAttribute("data-kind");
       delete statusBar.dataset.encoding;
       statusBar.style.removeProperty("--export-progress");
+      statusCancel.hidden = true;
       statusDownload.hidden = true;
     } else if (state.exportState.kind === "encoding") {
       statusBar.hidden = false;
@@ -657,6 +680,7 @@ function mountApp(root: HTMLElement): void {
           : 0;
       statusBar.style.setProperty("--export-progress", `${pct}%`);
       statusMessage.textContent = `Rendering ${state.exportState.format.toUpperCase()} (${state.exportState.completedCues} / ${state.exportState.totalCues} cues)...`;
+      statusCancel.hidden = false;
       statusDownload.hidden = true;
     } else if (state.exportState.kind === "done") {
       statusBar.hidden = false;
@@ -664,6 +688,7 @@ function mountApp(root: HTMLElement): void {
       delete statusBar.dataset.encoding;
       statusBar.style.removeProperty("--export-progress");
       statusMessage.textContent = `Ready: ${state.exportState.filename} (${formatBytes(state.exportState.bytes)})`;
+      statusCancel.hidden = true;
       statusDownload.hidden = false;
       statusDownload.href = state.exportState.blobUrl;
       statusDownload.download = state.exportState.filename;
@@ -674,6 +699,7 @@ function mountApp(root: HTMLElement): void {
       delete statusBar.dataset.encoding;
       statusBar.style.removeProperty("--export-progress");
       statusMessage.textContent = state.exportState.message;
+      statusCancel.hidden = true;
       statusDownload.hidden = true;
     }
   }
@@ -902,6 +928,10 @@ function mountApp(root: HTMLElement): void {
     dispatch({ type: "UPDATE_SETTINGS", patch: { progressBar: progressToggle.checked } });
   });
 
+  statusCancel.addEventListener("click", () => {
+    activeExportAbort?.abort();
+  });
+
   exportBtn.addEventListener("click", async () => {
     if (state.exportState.kind === "encoding" || state.cues.length === 0) {
       return;
@@ -917,6 +947,8 @@ function mountApp(root: HTMLElement): void {
       activeBlobUrl = null;
     }
 
+    const controller = new AbortController();
+    activeExportAbort = controller;
     dispatch({ type: "EXPORT_START", format, totalCues: cues.length });
 
     try {
@@ -940,6 +972,7 @@ function mountApp(root: HTMLElement): void {
           dispatch({ type: "EXPORT_PROGRESS", completedCues });
         },
         fontPayload,
+        controller.signal,
       );
       activeBlobUrl = result.blobUrl;
       dispatch({
@@ -951,8 +984,16 @@ function mountApp(root: HTMLElement): void {
       });
       triggerDownload(result.blobUrl, result.filename);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Export failed.";
-      dispatch({ type: "EXPORT_ERROR", format, message });
+      if (err instanceof DOMException && err.name === "AbortError") {
+        dispatch({ type: "EXPORT_RESET" });
+      } else {
+        const message = err instanceof Error ? err.message : "Export failed.";
+        dispatch({ type: "EXPORT_ERROR", format, message });
+      }
+    } finally {
+      if (activeExportAbort === controller) {
+        activeExportAbort = null;
+      }
     }
   });
 

@@ -10,15 +10,16 @@ import {
   type TokenCue,
 } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
-import { renderStreamFrame } from "../render/streamRenderer.ts";
+import { prepareStreamLayout, renderPreparedStreamFrame } from "../render/streamRenderer.ts";
 import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
 
 const MP4_STREAM_FPS = 30;
+const MAX_ENCODER_QUEUE = 4;
 
 const AVC_CODEC_CANDIDATES = [
-  "avc1.4d002a",
   "avc1.420028",
   "avc1.42001f",
+  "avc1.4d002a",
   "avc1.42E01E",
 ] as const;
 
@@ -62,13 +63,128 @@ function yieldTurn(): Promise<void> {
   });
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("Export cancelled.", "AbortError");
+  }
+}
+
+function waitForEncoderSlot(
+  encoder: VideoEncoder,
+  getError: () => Error | null,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(signal);
+  const err = getError();
+  if (err) {
+    return Promise.reject(err);
+  }
+  if (encoder.encodeQueueSize < MAX_ENCODER_QUEUE || encoder.state === "closed") {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      encoder.removeEventListener("dequeue", check);
+      signal?.removeEventListener("abort", onAbort);
+      clearInterval(watchdog);
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+
+    const check = () => {
+      const currentErr = getError();
+      if (currentErr) {
+        finish(currentErr);
+        return;
+      }
+      if (encoder.encodeQueueSize < MAX_ENCODER_QUEUE || encoder.state === "closed") {
+        finish();
+      }
+    };
+
+    const onAbort = () => {
+      finish(new DOMException("Export cancelled.", "AbortError"));
+    };
+
+    const watchdog = setInterval(check, 40);
+    encoder.addEventListener("dequeue", check);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function flushEncoderSafely(
+  encoder: VideoEncoder,
+  getError: () => Error | null,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(signal);
+  const err = getError();
+  if (err) {
+    throw err;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      clearInterval(errorCheck);
+      clearTimeout(timeout);
+      if (error !== undefined) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      } else {
+        resolve();
+      }
+    };
+
+    const onAbort = () => finish(new DOMException("Export cancelled.", "AbortError"));
+    const errorCheck = setInterval(() => {
+      const currentErr = getError();
+      if (currentErr) {
+        finish(currentErr);
+      }
+    }, 50);
+    const timeout = setTimeout(() => {
+      finish(new Error("VideoEncoder timed out while finalizing MP4."));
+    }, 20_000);
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    encoder.flush().then(
+      () => {
+        const currentErr = getError();
+        if (currentErr) {
+          finish(currentErr);
+        } else {
+          finish();
+        }
+      },
+      (flushErr) => finish(flushErr),
+    );
+  });
+}
+
 export async function exportMp4Blob(
   cues: readonly TokenCue[],
   size: CanvasSize,
   settings: RenderSettings,
   onProgress: (completedCues: number) => void,
   createCanvas: CanvasFactory = defaultDomCanvasFactory,
+  signal?: AbortSignal,
 ): Promise<Blob> {
+  throwIfAborted(signal);
+
   const evenWidth = size.width % 2 === 0 ? size.width : size.width - 1;
   const evenHeight = size.height % 2 === 0 ? size.height : size.height - 1;
   const config = await selectSupportedCodec(evenWidth, evenHeight);
@@ -112,15 +228,18 @@ export async function exportMp4Blob(
   try {
     if (isContinuousStreamMotion(settings.motionMode)) {
       const timeline = buildStreamTimeline(cues, settings.wpm);
+      const layout = prepareStreamLayout(ctx, timeline, renderSize, settings);
       const totalFrames = Math.max(1, Math.round((timeline.totalDurationMs / 1000) * MP4_STREAM_FPS));
       const frameStepMs = 1000 / MP4_STREAM_FPS;
 
       for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
-        if (encoderError) {
-          throw encoderError;
+        await waitForEncoderSlot(encoder, () => encoderError, signal);
+        if (encoder.state !== "configured") {
+          throw encoderError ?? new Error("VideoEncoder closed unexpectedly.");
         }
+
         const globalTimeMs = (frameIdx + 0.5) * frameStepMs;
-        renderStreamFrame(ctx, timeline, globalTimeMs, renderSize, settings);
+        renderPreparedStreamFrame(ctx, layout, globalTimeMs, renderSize, settings);
 
         const timestampUs = frameIdx * frameDurationUs;
         const frame = new VideoFrame(canvas, {
@@ -133,7 +252,7 @@ export async function exportMp4Blob(
           frame.close();
         }
 
-        if (frameIdx % 6 === 0 || frameIdx === totalFrames - 1) {
+        if (frameIdx % 12 === 0 || frameIdx === totalFrames - 1) {
           const mappedCues = Math.min(
             cues.length,
             Math.max(1, Math.round(((frameIdx + 1) / totalFrames) * cues.length)),
@@ -148,6 +267,7 @@ export async function exportMp4Blob(
       let prevInQuote = false;
 
       for (let i = 0; i < cues.length; i++) {
+        throwIfAborted(signal);
         if (encoderError) {
           throw encoderError;
         }
@@ -162,6 +282,11 @@ export async function exportMp4Blob(
         }
 
         for (let repeat = 0; repeat < repeatFrames; repeat++) {
+          await waitForEncoderSlot(encoder, () => encoderError, signal);
+          if (encoder.state !== "configured") {
+            throw encoderError ?? new Error("VideoEncoder closed unexpectedly.");
+          }
+
           if (isAnimated) {
             const cueProgress = (repeat + 0.5) / repeatFrames;
             const progressRatio = cues.length > 0 ? (i + cueProgress) / cues.length : 1;
@@ -186,18 +311,21 @@ export async function exportMp4Blob(
             frame.close();
           }
           frameIndex += 1;
+
+          if (repeat > 0 && repeat % 12 === 0) {
+            await yieldTurn();
+          }
         }
 
         prevInQuote = isCueInQuote(cue);
         onProgress(i + 1);
-        await yieldTurn();
+        if (i % 4 === 0 || i === cues.length - 1) {
+          await yieldTurn();
+        }
       }
     }
 
-    await encoder.flush();
-    if (encoderError) {
-      throw encoderError;
-    }
+    await flushEncoderSafely(encoder, () => encoderError, signal);
     muxer.finalize();
   } finally {
     if (encoder.state !== "closed") {

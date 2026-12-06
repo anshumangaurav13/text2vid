@@ -11,7 +11,7 @@ import {
   type TokenCue,
 } from "../domain/types.ts";
 import { renderCueFrame } from "../render/frameRenderer.ts";
-import { renderStreamFrame } from "../render/streamRenderer.ts";
+import { prepareStreamLayout, renderPreparedStreamFrame } from "../render/streamRenderer.ts";
 import { acquireContext2D, defaultDomCanvasFactory, type CanvasFactory } from "./canvasFactory.ts";
 
 const STREAM_GIF_FPS = 20;
@@ -20,6 +20,12 @@ function yieldTurn(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("Export cancelled.", "AbortError");
+  }
 }
 
 function buildGifSlices(
@@ -56,7 +62,10 @@ export async function exportGifBlob(
   settings: RenderSettings,
   onProgress: (completedCues: number) => void,
   createCanvas: CanvasFactory = defaultDomCanvasFactory,
+  signal?: AbortSignal,
 ): Promise<Blob> {
+  throwIfAborted(signal);
+
   const canvas = createCanvas(size.width, size.height);
   const ctx = acquireContext2D(canvas, true);
 
@@ -64,12 +73,14 @@ export async function exportGifBlob(
 
   if (isContinuousStreamMotion(settings.motionMode)) {
     const timeline = buildStreamTimeline(cues, settings.wpm);
+    const layout = prepareStreamLayout(ctx, timeline, size, settings);
     const delayMs = Math.round(1000 / STREAM_GIF_FPS);
     const totalFrames = Math.max(1, Math.round((timeline.totalDurationMs / 1000) * STREAM_GIF_FPS));
 
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+      throwIfAborted(signal);
       const globalTimeMs = (frameIdx + 0.5) * delayMs;
-      renderStreamFrame(ctx, timeline, globalTimeMs, size, settings);
+      renderPreparedStreamFrame(ctx, layout, globalTimeMs, size, settings);
 
       const { data } = ctx.getImageData(0, 0, size.width, size.height);
       const palette = quantize(data, 64);
@@ -98,6 +109,7 @@ export async function exportGifBlob(
   let prevInQuote = false;
 
   for (let i = 0; i < cues.length; i++) {
+    throwIfAborted(signal);
     const cue = cues[i]!;
     const durationMs = computeCueDurationMs(cue, settings.wpm);
     const slices = buildGifSlices(cue, durationMs, settings.motionMode);
