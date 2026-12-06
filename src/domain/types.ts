@@ -4,6 +4,8 @@ export type FontId = "sample" | "sans" | "serif" | "mono" | "custom";
 export type ExportFormat = "gif" | "mp4";
 export type CadenceMode = "natural" | "uniform";
 export type MotionMode = "kinetic" | "instant";
+export type UnitMode = "word" | "phrase";
+export type TextEmphasis = "none" | "italic" | "bold" | "bold-italic";
 export type PauseReason = "clause" | "sentence" | "paragraph";
 
 export interface CadenceConfig {
@@ -61,12 +63,19 @@ export interface WordMeta {
   readonly orpIndex: number;
   readonly inQuote: boolean;
   readonly inParenthetical: boolean;
+  readonly emphasis: TextEmphasis;
 }
 
 export type TokenCue =
   | {
       readonly kind: "word";
       readonly word: WordMeta;
+      readonly weight: number;
+    }
+  | {
+      readonly kind: "heading";
+      readonly level: 1 | 2 | 3;
+      readonly text: string;
       readonly weight: number;
     }
   | {
@@ -80,6 +89,7 @@ export interface RenderSettings {
   readonly wpm: number;
   readonly cadenceMode: CadenceMode;
   readonly cadenceConfig: CadenceConfig;
+  readonly unitMode: UnitMode;
   readonly motionMode: MotionMode;
   readonly sizePreset: SizePresetId;
   readonly themePreset: ThemePresetId;
@@ -169,4 +179,17 @@ export function resolveFontFamily(settings: RenderSettings): string {
   }
   const found = BUILTIN_FONTS.find((font) => font.id === settings.fontId);
   return found ? found.family : BUILTIN_FONTS[0]!.family;
+}
+
+export function isCueInQuote(cue: TokenCue | null): boolean {
+  if (!cue) {
+    return false;
+  }
+  if (cue.kind === "word") {
+    return cue.word.inQuote;
+  }
+  if (cue.kind === "pause") {
+    return cue.inQuote;
+  }
+  return false;
 }

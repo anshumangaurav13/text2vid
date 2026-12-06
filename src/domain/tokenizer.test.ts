@@ -124,4 +124,40 @@ describe("tokenizeScript", () => {
     expect(countWords(natural)).toBe(4);
     expect(formatDurationMs(1250)).toBe("1.3s");
   });
+
+  it("parses Markdown headings, blockquotes, links, and inline emphasis cleanly", () => {
+    const cues = tokenizeScript(
+      "# Chapter One\n\n> She *quietly* read **bold words** and snake_case [here](https://example.com).",
+      "natural",
+    );
+
+    expect(cues[0]).toMatchObject({
+      kind: "heading",
+      level: 1,
+      text: "Chapter One",
+    });
+
+    const words = cues.filter((c) => c.kind === "word");
+    expect(words.map((w) => [w.word.text, w.word.emphasis, w.word.inQuote])).toEqual([
+      ["She", "none", true],
+      ["quietly", "italic", true],
+      ["read", "none", true],
+      ["bold", "bold", true],
+      ["words", "bold", true],
+      ["and", "none", true],
+      ["snake_case", "none", true],
+      ["here.", "none", true],
+    ]);
+  });
+
+  it("groups short adjacent words in phrase mode while respecting punctuation and bold emphasis", () => {
+    const cues = tokenizeScript(
+      "This is a sample text, with **bold** clarity.",
+      "natural",
+      undefined,
+      "phrase",
+    );
+    const words = cues.filter((c) => c.kind === "word").map((c) => c.word.text);
+    expect(words).toEqual(["This is a", "sample text,", "with", "bold", "clarity."]);
+  });
 });

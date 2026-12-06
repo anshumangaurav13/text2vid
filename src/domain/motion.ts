@@ -1,4 +1,4 @@
-import type { TokenCue } from "./types.ts";
+import { isCueInQuote, type TokenCue } from "./types.ts";
 
 export interface CuePose {
   readonly opacity: number;
@@ -63,7 +63,7 @@ export function computeCuePose(
   const safeDuration = Math.max(40, cueDurationMs);
 
   // Quote bar enters smoothly if transitioning into a quote; stays steady inside multi-word quotes.
-  const inQuote = cue.kind === "word" ? cue.word.inQuote : cue.inQuote;
+  const inQuote = isCueInQuote(cue);
   const quoteEnterWindow = Math.min(0.45, 110 / safeDuration);
   const quoteBarScaleY =
     inQuote && !prevInQuote ? easeOutCubic(t / quoteEnterWindow) : 1;
@@ -72,6 +72,19 @@ export function computeCuePose(
     return {
       ...SETTLED_POSE,
       quoteBarScaleY,
+    };
+  }
+
+  if (cue.kind === "heading") {
+    const enterFraction = Math.min(0.35, Math.max(0.12, 130 / safeDuration));
+    const easedEnter = easeOutCubic(clamp01(t / enterFraction));
+    return {
+      opacity: 0.2 + 0.8 * easedEnter,
+      scale: 0.96 + 0.04 * easedEnter,
+      translateYRatio: (1 - easedEnter) * 0.18,
+      punctOffsetRatio: 0,
+      punctOpacityFactor: 1,
+      quoteBarScaleY: 1,
     };
   }
 

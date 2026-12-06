@@ -13,6 +13,7 @@ const SAMPLE_WORD_CUE: TokenCue = {
     orpIndex: 1,
     inQuote: false,
     inParenthetical: false,
+    emphasis: "none",
   },
 };
 
@@ -27,6 +28,7 @@ const EMPHATIC_CUE: TokenCue = {
     orpIndex: 1,
     inQuote: true,
     inParenthetical: false,
+    emphasis: "none",
   },
 };
 

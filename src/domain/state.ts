@@ -21,10 +21,11 @@ export interface SamplePreset {
 export const SAMPLE_PRESETS: readonly SamplePreset[] = [
   {
     id: "editorial",
-    label: "Prose & punctuation",
+    label: "Prose & markdown",
     text:
-      '“Wait—you actually built that in TypeScript?” she asked, half-smiling.\n\n' +
-      'Every pause matters: commas breathe, em-dashes pivot—and ellipses linger...\n' +
+      '# Kinetic Typography\n\n' +
+      '“Wait—you actually built that in TypeScript?” she asked, *half-smiling*.\n\n' +
+      'Every pause matters: commas breathe, em-dashes pivot—and **bold words** land with weight...\n' +
       '(Even parenthetical asides stay effortless to follow.)',
   },
   {
@@ -36,7 +37,8 @@ export const SAMPLE_PRESETS: readonly SamplePreset[] = [
     id: "technical",
     label: "Technical brief",
     text:
-      "State-of-the-art client-side rendering: 0 servers, 0 temp files—pure WebCodecs + Canvas.\n" +
+      "## Client-Side Pipeline\n\n" +
+      "State-of-the-art rendering: **0 servers**, **0 temp files**—pure `WebCodecs` + `OffscreenCanvas`.\n" +
       "Try long compounds like antidisestablishmentarianism or input/output.",
   },
 ];
@@ -85,11 +87,13 @@ export function clampWpm(value: number): number {
 export function createInitialState(
   initialScript = DEFAULT_SAMPLE_TEXT,
   preferReducedMotion = false,
+  settingsOverride?: Partial<RenderSettings>,
 ): AppState {
-  const settings: RenderSettings = {
+  const baseSettings: RenderSettings = {
     wpm: 240,
     cadenceMode: "natural",
     cadenceConfig: DEFAULT_CADENCE_CONFIG,
+    unitMode: "word",
     motionMode: preferReducedMotion ? "instant" : "kinetic",
     sizePreset: "classic",
     themePreset: "ink",
@@ -101,7 +105,25 @@ export function createInitialState(
     editorialStyling: true,
     progressBar: true,
   };
-  const cues = tokenizeScript(initialScript, settings.cadenceMode, settings.cadenceConfig);
+  const settings: RenderSettings = settingsOverride
+    ? {
+        ...baseSettings,
+        ...settingsOverride,
+        wpm: settingsOverride.wpm !== undefined ? clampWpm(settingsOverride.wpm) : baseSettings.wpm,
+        cadenceConfig: settingsOverride.cadenceConfig
+          ? { ...baseSettings.cadenceConfig, ...settingsOverride.cadenceConfig }
+          : baseSettings.cadenceConfig,
+        customColors: settingsOverride.customColors
+          ? { ...baseSettings.customColors, ...settingsOverride.customColors }
+          : baseSettings.customColors,
+      }
+    : baseSettings;
+  const cues = tokenizeScript(
+    initialScript,
+    settings.cadenceMode,
+    settings.cadenceConfig,
+    settings.unitMode,
+  );
   return {
     script: initialScript,
     cues,
@@ -126,6 +148,7 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         event.script,
         state.settings.cadenceMode,
         state.settings.cadenceConfig,
+        state.settings.unitMode,
       );
       return {
         ...state,
@@ -144,9 +167,15 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
       };
       const needsRetokenize =
         nextSettings.cadenceMode !== state.settings.cadenceMode ||
-        nextSettings.cadenceConfig !== state.settings.cadenceConfig;
+        nextSettings.cadenceConfig !== state.settings.cadenceConfig ||
+        nextSettings.unitMode !== state.settings.unitMode;
       const cues = needsRetokenize
-        ? tokenizeScript(state.script, nextSettings.cadenceMode, nextSettings.cadenceConfig)
+        ? tokenizeScript(
+            state.script,
+            nextSettings.cadenceMode,
+            nextSettings.cadenceConfig,
+            nextSettings.unitMode,
+          )
         : state.cues;
       return {
         ...state,
@@ -170,6 +199,7 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         state.script,
         nextSettings.cadenceMode,
         nextSettings.cadenceConfig,
+        nextSettings.unitMode,
       );
       return {
         ...state,
@@ -189,6 +219,7 @@ export function reduceAppState(state: AppState, event: AppEvent): AppState {
         state.script,
         nextSettings.cadenceMode,
         nextSettings.cadenceConfig,
+        nextSettings.unitMode,
       );
       return {
         ...state,
