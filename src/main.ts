@@ -1,19 +1,26 @@
 import "./styles/app.css";
 import {
   createInitialState,
-  DEFAULT_SAMPLE_TEXT,
-  MAX_FPS,
-  MIN_FPS,
+  MAX_WPM,
+  MIN_WPM,
   reduceAppState,
+  SAMPLE_PRESETS,
   type AppEvent,
   type AppState,
 } from "./domain/state.ts";
-import { countWords, formatDuration, resolveCueAtFrame } from "./domain/tokenizer.ts";
+import {
+  computeCueDurationMs,
+  computeElapsedMsBeforeCue,
+  computeTotalDurationMs,
+  countWords,
+  formatDurationMs,
+} from "./domain/tokenizer.ts";
 import {
   BUILTIN_FONTS,
   resolveCanvasSize,
   SIZE_PRESETS,
   THEME_PRESETS,
+  type CadenceMode,
   type ExportFormat,
   type FontId,
   type SizePresetId,
@@ -49,7 +56,7 @@ function mountApp(root: HTMLElement): void {
   let selectedFormat: ExportFormat = mp4Supported ? "mp4" : "gif";
   let state: AppState = createInitialState();
   let activeBlobUrl: string | null = null;
-  let playbackTimer: number | null = null;
+  let playbackTimeout: number | null = null;
 
   root.innerHTML = `
     <div class="shell">
@@ -85,8 +92,8 @@ function mountApp(root: HTMLElement): void {
           <div class="transport">
             <div class="transport-controls">
               <button type="button" class="icon-btn" id="play-btn">Play</button>
-              <button type="button" class="icon-btn" id="prev-btn" aria-label="Previous frame">Prev</button>
-              <button type="button" class="icon-btn" id="next-btn" aria-label="Next frame">Next</button>
+              <button type="button" class="icon-btn" id="prev-btn" aria-label="Previous cue">Prev</button>
+              <button type="button" class="icon-btn" id="next-btn" aria-label="Next cue">Next</button>
             </div>
             <input
               type="range"
@@ -97,7 +104,7 @@ function mountApp(root: HTMLElement): void {
               value="0"
               aria-label="Timeline scrubber"
             />
-            <span class="tabular-readout" id="frame-readout">0 / 0 · 0.0s</span>
+            <span class="tabular-readout" id="frame-readout">0 / 0 · 0.0s / 0.0s</span>
           </div>
 
           <div class="status-bar" id="status-bar" hidden>
@@ -111,8 +118,8 @@ function mountApp(root: HTMLElement): void {
             <div class="pane-header">
               <h2 class="pane-title">Script</h2>
               <div class="pane-meta">
-                <span id="script-stats">0 words · 0 frames</span>
-                <button type="button" class="link-btn" id="reset-sample-btn">Reset sample</button>
+                <span id="script-stats">0 words · 0.0s</span>
+                <select id="sample-select" class="select-input" aria-label="Load sample preset"></select>
               </div>
             </div>
             <textarea
@@ -131,17 +138,32 @@ function mountApp(root: HTMLElement): void {
 
             <div class="controls-list">
               <div class="control-row">
-                <label class="control-label" for="fps-range">Speed</label>
+                <label class="control-label" for="wpm-range">Speed</label>
                 <div class="control-value">
                   <input
                     type="range"
-                    id="fps-range"
+                    id="wpm-range"
                     class="range-input"
-                    min="${MIN_FPS}"
-                    max="${MAX_FPS}"
-                    value="${state.settings.fps}"
+                    min="${MIN_WPM}"
+                    max="${MAX_WPM}"
+                    step="10"
+                    value="${state.settings.wpm}"
                   />
-                  <span class="tabular-readout" id="fps-readout">4 fps</span>
+                  <span class="tabular-readout" id="wpm-readout">240 wpm</span>
+                </div>
+              </div>
+
+              <div class="control-row">
+                <span class="control-label">Cadence</span>
+                <div class="segmented" id="cadence-group" role="radiogroup" aria-label="Reading cadence">
+                  <label class="segmented-option">
+                    <input type="radio" name="cadence-mode" value="natural" />
+                    <span>Natural</span>
+                  </label>
+                  <label class="segmented-option">
+                    <input type="radio" name="cadence-mode" value="uniform" />
+                    <span>Uniform</span>
+                  </label>
                 </div>
               </div>
 
@@ -195,9 +217,17 @@ function mountApp(root: HTMLElement): void {
               </div>
 
               <div class="control-row">
-                <label class="control-label" for="pause-toggle">Punctuation pauses</label>
+                <label class="control-label" for="editorial-toggle">Editorial punctuation</label>
                 <label class="switch">
-                  <input type="checkbox" id="pause-toggle" />
+                  <input type="checkbox" id="editorial-toggle" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div class="control-row">
+                <label class="control-label" for="progress-toggle">Progress bar</label>
+                <label class="switch">
+                  <input type="checkbox" id="progress-toggle" />
                   <span class="switch-track"></span>
                 </label>
               </div>
@@ -223,10 +253,11 @@ function mountApp(root: HTMLElement): void {
   const statusMessage = root.querySelector<HTMLSpanElement>("#status-message")!;
   const statusDownload = root.querySelector<HTMLAnchorElement>("#status-download")!;
   const scriptStats = root.querySelector<HTMLSpanElement>("#script-stats")!;
-  const resetSampleBtn = root.querySelector<HTMLButtonElement>("#reset-sample-btn")!;
+  const sampleSelect = root.querySelector<HTMLSelectElement>("#sample-select")!;
   const scriptInput = root.querySelector<HTMLTextAreaElement>("#script-input")!;
-  const fpsRange = root.querySelector<HTMLInputElement>("#fps-range")!;
-  const fpsReadout = root.querySelector<HTMLSpanElement>("#fps-readout")!;
+  const wpmRange = root.querySelector<HTMLInputElement>("#wpm-range")!;
+  const wpmReadout = root.querySelector<HTMLSpanElement>("#wpm-readout")!;
+  const cadenceInputs = root.querySelectorAll<HTMLInputElement>('input[name="cadence-mode"]');
   const sizeSelect = root.querySelector<HTMLSelectElement>("#size-select")!;
   const themeGroup = root.querySelector<HTMLDivElement>("#theme-group")!;
   const customColorsRow = root.querySelector<HTMLDivElement>("#custom-colors")!;
@@ -237,7 +268,8 @@ function mountApp(root: HTMLElement): void {
   const uploadFontBtn = root.querySelector<HTMLButtonElement>("#upload-font-btn")!;
   const uploadFontInput = root.querySelector<HTMLInputElement>("#upload-font-input")!;
   const orpToggle = root.querySelector<HTMLInputElement>("#orp-toggle")!;
-  const pauseToggle = root.querySelector<HTMLInputElement>("#pause-toggle")!;
+  const editorialToggle = root.querySelector<HTMLInputElement>("#editorial-toggle")!;
+  const progressToggle = root.querySelector<HTMLInputElement>("#progress-toggle")!;
 
   for (const preset of SIZE_PRESETS) {
     const opt = document.createElement("option");
@@ -245,6 +277,18 @@ function mountApp(root: HTMLElement): void {
     opt.textContent = preset.label;
     sizeSelect.appendChild(opt);
   }
+
+  for (const preset of SAMPLE_PRESETS) {
+    const opt = document.createElement("option");
+    opt.value = preset.id;
+    opt.textContent = preset.label;
+    sampleSelect.appendChild(opt);
+  }
+  const customSampleOpt = document.createElement("option");
+  customSampleOpt.value = "custom";
+  customSampleOpt.textContent = "Custom text";
+  customSampleOpt.hidden = true;
+  sampleSelect.appendChild(customSampleOpt);
 
   const themeOptions: readonly { id: ThemePresetId; label: string }[] = [
     ...THEME_PRESETS.map((t) => ({ id: t.id, label: t.label })),
@@ -280,28 +324,26 @@ function mountApp(root: HTMLElement): void {
     fontSelect.value = state.settings.fontId;
   }
 
-  function syncPlaybackLoop(prevPlaybackKind: AppState["playback"]["kind"], prevFps: number): void {
-    const shouldRun = state.playback.kind === "playing";
-    const intervalChanged = prevFps !== state.settings.fps;
-    const kindChanged = prevPlaybackKind !== state.playback.kind;
+  function clearPlaybackTimer(): void {
+    if (playbackTimeout !== null) {
+      window.clearTimeout(playbackTimeout);
+      playbackTimeout = null;
+    }
+  }
 
-    if (!shouldRun) {
-      if (playbackTimer !== null) {
-        window.clearInterval(playbackTimer);
-        playbackTimer = null;
-      }
+  function scheduleNextTick(): void {
+    clearPlaybackTimer();
+    if (state.playback.kind !== "playing" || state.cues.length === 0) {
       return;
     }
+    const currentCue = state.cues[state.currentCueIndex];
+    const delayMs = currentCue
+      ? computeCueDurationMs(currentCue, state.settings.wpm)
+      : 250;
 
-    if (playbackTimer === null || kindChanged || intervalChanged) {
-      if (playbackTimer !== null) {
-        window.clearInterval(playbackTimer);
-      }
-      const delayMs = Math.max(16, Math.round(1000 / state.settings.fps));
-      playbackTimer = window.setInterval(() => {
-        dispatch({ type: "TICK" });
-      }, delayMs);
-    }
+    playbackTimeout = window.setTimeout(() => {
+      dispatch({ type: "TICK" });
+    }, delayMs);
   }
 
   function render(): void {
@@ -311,33 +353,48 @@ function mountApp(root: HTMLElement): void {
       canvas.height = size.height;
     }
 
-    const resolved = resolveCueAtFrame(state.cues, state.currentFrame);
-    renderCueFrame(ctx, resolved ? resolved.cue : null, size, state.settings);
+    const totalCues = state.cues.length;
+    const currentCue = totalCues > 0 ? (state.cues[state.currentCueIndex] ?? null) : null;
+    const progressRatio = totalCues > 0 ? (state.currentCueIndex + 1) / totalCues : 0;
 
-    const hasFrames = state.totalFrames > 0;
+    renderCueFrame(ctx, currentCue, size, state.settings, progressRatio);
+
+    const hasCues = totalCues > 0;
     const isEncoding = state.exportState.kind === "encoding";
 
     playBtn.textContent = state.playback.kind === "playing" ? "Pause" : "Play";
-    playBtn.disabled = !hasFrames || isEncoding;
-    prevBtn.disabled = !hasFrames || isEncoding;
-    nextBtn.disabled = !hasFrames || isEncoding;
+    playBtn.disabled = !hasCues || isEncoding;
+    prevBtn.disabled = !hasCues || isEncoding;
+    nextBtn.disabled = !hasCues || isEncoding;
 
-    scrubber.max = String(Math.max(0, state.totalFrames - 1));
-    scrubber.value = String(state.currentFrame);
-    scrubber.disabled = state.totalFrames <= 1 || isEncoding;
+    scrubber.max = String(Math.max(0, totalCues - 1));
+    scrubber.value = String(state.currentCueIndex);
+    scrubber.disabled = totalCues <= 1 || isEncoding;
 
-    const displayFrame = hasFrames ? state.currentFrame + 1 : 0;
-    frameReadout.textContent = `${displayFrame} / ${state.totalFrames} · ${formatDuration(state.totalFrames, state.settings.fps)}`;
+    const totalDurationMs = computeTotalDurationMs(state.cues, state.settings.wpm);
+    const elapsedMs = hasCues
+      ? computeElapsedMsBeforeCue(state.cues, state.currentCueIndex, state.settings.wpm)
+      : 0;
+    const displayCue = hasCues ? state.currentCueIndex + 1 : 0;
+    frameReadout.textContent = `${displayCue} / ${totalCues} · ${formatDurationMs(elapsedMs)} / ${formatDurationMs(totalDurationMs)}`;
 
     const words = countWords(state.cues);
-    scriptStats.textContent = `${words} ${words === 1 ? "word" : "words"} · ${state.totalFrames} ${state.totalFrames === 1 ? "frame" : "frames"}`;
+    scriptStats.textContent = `${words} ${words === 1 ? "word" : "words"} · ${formatDurationMs(totalDurationMs)}`;
+
+    const matchedSample = SAMPLE_PRESETS.find((preset) => preset.text === state.script);
+    sampleSelect.value = matchedSample ? matchedSample.id : "custom";
 
     if (scriptInput.value !== state.script) {
       scriptInput.value = state.script;
     }
 
-    fpsRange.value = String(state.settings.fps);
-    fpsReadout.textContent = `${state.settings.fps} fps`;
+    wpmRange.value = String(state.settings.wpm);
+    wpmReadout.textContent = `${state.settings.wpm} wpm`;
+
+    for (const radio of cadenceInputs) {
+      radio.checked = radio.value === state.settings.cadenceMode;
+    }
+
     sizeSelect.value = state.settings.sizePreset;
 
     const themeRadios = themeGroup.querySelectorAll<HTMLInputElement>('input[name="canvas-theme"]');
@@ -350,7 +407,8 @@ function mountApp(root: HTMLElement): void {
     colorAccent.value = state.settings.customColors.accent;
 
     orpToggle.checked = state.settings.orpEnabled;
-    pauseToggle.checked = state.settings.punctuationPauses;
+    editorialToggle.checked = state.settings.editorialStyling;
+    progressToggle.checked = state.settings.progressBar;
     fontSelect.value = state.settings.fontId;
 
     for (const radio of exportFormatInputs) {
@@ -358,9 +416,9 @@ function mountApp(root: HTMLElement): void {
       radio.disabled = isEncoding;
     }
 
-    exportBtn.disabled = !hasFrames || isEncoding;
+    exportBtn.disabled = !hasCues || isEncoding;
     if (state.exportState.kind === "encoding") {
-      exportBtn.textContent = `Encoding ${state.exportState.completedFrames}/${state.exportState.totalFrames}`;
+      exportBtn.textContent = `Encoding ${state.exportState.completedCues}/${state.exportState.totalCues}`;
     } else {
       exportBtn.textContent = `Export ${selectedFormat.toUpperCase()}`;
     }
@@ -372,7 +430,7 @@ function mountApp(root: HTMLElement): void {
     } else if (state.exportState.kind === "encoding") {
       statusBar.hidden = false;
       statusBar.removeAttribute("data-kind");
-      statusMessage.textContent = `Rendering ${state.exportState.format.toUpperCase()} (${state.exportState.completedFrames} / ${state.exportState.totalFrames} frames)...`;
+      statusMessage.textContent = `Rendering ${state.exportState.format.toUpperCase()} (${state.exportState.completedCues} / ${state.exportState.totalCues} cues)...`;
       statusDownload.hidden = true;
     } else if (state.exportState.kind === "done") {
       statusBar.hidden = false;
@@ -391,10 +449,8 @@ function mountApp(root: HTMLElement): void {
   }
 
   function dispatch(event: AppEvent): void {
-    const prevPlaybackKind = state.playback.kind;
-    const prevFps = state.settings.fps;
     state = reduceAppState(state, event);
-    syncPlaybackLoop(prevPlaybackKind, prevFps);
+    scheduleNextTick();
     render();
   }
 
@@ -446,20 +502,34 @@ function mountApp(root: HTMLElement): void {
     dispatch({ type: "SET_SCRIPT", script: text });
   });
 
-  resetSampleBtn.addEventListener("click", () => {
-    dispatch({ type: "SET_SCRIPT", script: DEFAULT_SAMPLE_TEXT });
+  sampleSelect.addEventListener("change", () => {
+    const preset = SAMPLE_PRESETS.find((item) => item.id === sampleSelect.value);
+    if (preset) {
+      dispatch({ type: "SET_SCRIPT", script: preset.text });
+    }
   });
 
   playBtn.addEventListener("click", () => dispatch({ type: "TOGGLE_PLAY" }));
   prevBtn.addEventListener("click", () => dispatch({ type: "STEP", delta: -1 }));
   nextBtn.addEventListener("click", () => dispatch({ type: "STEP", delta: 1 }));
   scrubber.addEventListener("input", () => {
-    dispatch({ type: "SEEK", frame: Number(scrubber.value) });
+    dispatch({ type: "SEEK", cueIndex: Number(scrubber.value) });
   });
 
-  fpsRange.addEventListener("input", () => {
-    dispatch({ type: "UPDATE_SETTINGS", patch: { fps: Number(fpsRange.value) } });
+  wpmRange.addEventListener("input", () => {
+    dispatch({ type: "UPDATE_SETTINGS", patch: { wpm: Number(wpmRange.value) } });
   });
+
+  for (const radio of cadenceInputs) {
+    radio.addEventListener("change", () => {
+      if (radio.checked && (radio.value === "natural" || radio.value === "uniform")) {
+        dispatch({
+          type: "UPDATE_SETTINGS",
+          patch: { cadenceMode: radio.value as CadenceMode },
+        });
+      }
+    });
+  }
 
   sizeSelect.addEventListener("change", () => {
     dispatch({
@@ -531,15 +601,19 @@ function mountApp(root: HTMLElement): void {
     dispatch({ type: "UPDATE_SETTINGS", patch: { orpEnabled: orpToggle.checked } });
   });
 
-  pauseToggle.addEventListener("change", () => {
+  editorialToggle.addEventListener("change", () => {
     dispatch({
       type: "UPDATE_SETTINGS",
-      patch: { punctuationPauses: pauseToggle.checked },
+      patch: { editorialStyling: editorialToggle.checked },
     });
   });
 
+  progressToggle.addEventListener("change", () => {
+    dispatch({ type: "UPDATE_SETTINGS", patch: { progressBar: progressToggle.checked } });
+  });
+
   exportBtn.addEventListener("click", async () => {
-    if (state.exportState.kind === "encoding" || state.totalFrames === 0) {
+    if (state.exportState.kind === "encoding" || state.cues.length === 0) {
       return;
     }
 
@@ -553,11 +627,11 @@ function mountApp(root: HTMLElement): void {
       activeBlobUrl = null;
     }
 
-    dispatch({ type: "EXPORT_START", format, totalFrames: state.totalFrames });
+    dispatch({ type: "EXPORT_START", format, totalCues: cues.length });
 
     try {
-      const result = await runExport(format, cues, size, settings, (completedFrames) => {
-        dispatch({ type: "EXPORT_PROGRESS", completedFrames });
+      const result = await runExport(format, cues, size, settings, (completedCues) => {
+        dispatch({ type: "EXPORT_PROGRESS", completedCues });
       });
       activeBlobUrl = result.blobUrl;
       dispatch({
