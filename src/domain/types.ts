@@ -3,6 +3,7 @@ export type ThemePresetId = "gallery" | "ink" | "paper" | "custom";
 export type FontId = "sample" | "sans" | "serif" | "mono" | "custom";
 export type ExportFormat = "gif" | "mp4";
 export type CadenceMode = "natural" | "uniform";
+export type MotionMode = "kinetic" | "instant";
 export type PauseReason = "clause" | "sentence" | "paragraph";
 
 export interface CadenceConfig {
@@ -79,6 +80,7 @@ export interface RenderSettings {
   readonly wpm: number;
   readonly cadenceMode: CadenceMode;
   readonly cadenceConfig: CadenceConfig;
+  readonly motionMode: MotionMode;
   readonly sizePreset: SizePresetId;
   readonly themePreset: ThemePresetId;
   readonly customColors: CanvasTheme;

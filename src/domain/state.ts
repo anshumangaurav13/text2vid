@@ -82,11 +82,15 @@ export function clampWpm(value: number): number {
   return Math.min(MAX_WPM, Math.max(MIN_WPM, Math.round(value / 10) * 10));
 }
 
-export function createInitialState(initialScript = DEFAULT_SAMPLE_TEXT): AppState {
+export function createInitialState(
+  initialScript = DEFAULT_SAMPLE_TEXT,
+  preferReducedMotion = false,
+): AppState {
   const settings: RenderSettings = {
     wpm: 240,
     cadenceMode: "natural",
     cadenceConfig: DEFAULT_CADENCE_CONFIG,
+    motionMode: preferReducedMotion ? "instant" : "kinetic",
     sizePreset: "classic",
     themePreset: "gallery",
     customColors: { background: "#FFFFFF", foreground: "#111111", accent: "#DC2626" },
