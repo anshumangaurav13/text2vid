@@ -23,23 +23,28 @@ export const SAMPLE_PRESETS: readonly SamplePreset[] = [
     id: "editorial",
     label: "Prose & markdown",
     text:
-      '# Kinetic Typography\n\n' +
-      '“Wait—you actually built that in TypeScript?” she asked, *half-smiling*.\n\n' +
-      'Every pause matters: commas breathe, em-dashes pivot—and **bold words** land with weight...\n' +
-      '(Even parenthetical asides stay effortless to follow.)',
+      "# ISO Paper Sizes\n\n" +
+      "A sheet of **A4 paper** measures 210 by 297 millimeters. Cut it in half along the longer side, " +
+      "and you get two sheets of A5 with the exact same aspect ratio.\n\n" +
+      "That ratio—the *square root of two* (about 1.414)—lets documents scale up or down without cropping. " +
+      "The same rule runs from A0 down to A10...",
   },
   {
     id: "classic",
-    label: "Original sample",
-    text: "This is a sample text to demonstrate the use of this script.\nHave fun using it.",
+    label: "Plain text",
+    text:
+      "This is a sample text for testing playback and timing.\n" +
+      "Replace it with your own script to preview the video.",
   },
   {
     id: "technical",
     label: "Technical brief",
     text:
-      "## Client-Side Pipeline\n\n" +
-      "State-of-the-art rendering: **0 servers**, **0 temp files**—pure `WebCodecs` + `OffscreenCanvas`.\n" +
-      "Try long compounds like antidisestablishmentarianism or input/output.",
+      "## Rendering Notes\n\n" +
+      "Video frames are encoded in the browser with `WebCodecs` and `OffscreenCanvas`. " +
+      "No files leave the device during export.\n\n" +
+      "Check **bold text**, terms like `input/output`, and long words such as `synchronization` " +
+      "against the selected canvas size.",
   },
 ];
 
